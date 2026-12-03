@@ -160,6 +160,10 @@ def initialize(*, recover_jobs=False):
         );
         CREATE INDEX IF NOT EXISTS json_viz_snapshots_created ON json_viz_snapshots(created_at);
         CREATE TABLE IF NOT EXISTS json_viz_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS change_raise_templates (
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, payload TEXT NOT NULL,
+            created_at REAL NOT NULL, updated_at REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS json_viz_commands (
             id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, tool TEXT NOT NULL, args TEXT NOT NULL,
             profile TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '{}',

@@ -1,0 +1,29 @@
+{
+  "url": "https://mastercard-smartit.onbmc.com/smartit/app/#/create/changePV",
+  "verified": false,
+  "ready": {"label": "Summary", "exact": false},
+  "steps": [
+    {"field": "template", "kind": "typeahead", "locator": {"placeholder": "Search templates", "exact": false}, "match": "exact", "settle_ms": 1500, "screenshot": true},
+    {"field": "summary", "kind": "text", "locator": {"label": "Summary", "exact": false}},
+    {"field": "notes", "kind": "textarea", "locator": {"label": "Notes", "exact": false}},
+    {"field": "change_class", "title": "class", "kind": "select", "locator": {"label": "Class", "exact": false}},
+    {"field": "impact", "kind": "select", "locator": {"label": "Impact", "exact": false}},
+    {"field": "urgency", "kind": "select", "locator": {"label": "Urgency", "exact": false}},
+    {"field": "risk_level", "kind": "select", "locator": {"label": "Risk Level", "exact": false}},
+    {"field": "reason", "title": "reason for change", "kind": "select", "locator": {"label": "Reason for Change", "exact": false}, "screenshot": true},
+    {"field": "service", "kind": "typeahead", "locator": {"label": "Service", "exact": false}, "settle_ms": 500},
+    {"field": "cis", "title": "configuration items", "kind": "typeahead", "locator": {"label": "Configuration Item", "exact": false}, "settle_ms": 500, "screenshot": true},
+    {"field": "coordinator_group", "title": "coordinator group", "kind": "typeahead", "locator": {"label": "Change Coordinator Group", "exact": false}, "settle_ms": 500},
+    {"field": "coordinator", "kind": "typeahead", "locator": {"label": "Change Coordinator", "exact": true}, "match": "prefix"},
+    {"field": "manager_group", "title": "manager group", "kind": "typeahead", "locator": {"label": "Change Manager Group", "exact": false}, "settle_ms": 500},
+    {"field": "manager", "kind": "typeahead", "locator": {"label": "Change Manager", "exact": true}, "match": "prefix", "screenshot": true},
+    {"field": "scheduled_start", "title": "scheduled start", "kind": "date", "locator": {"label": "Scheduled Start Date", "exact": false}},
+    {"field": "scheduled_end", "title": "scheduled end", "kind": "date", "locator": {"label": "Scheduled End Date", "exact": false}, "screenshot": true},
+    {"field": "implementation_plan", "title": "implementation plan", "kind": "textarea", "locator": {"label": "Implementation Plan", "exact": false}},
+    {"field": "test_plan", "title": "test plan", "kind": "textarea", "locator": {"label": "Test Plan", "exact": false}},
+    {"field": "backout_plan", "title": "backout plan", "kind": "textarea", "locator": {"label": "Backout Plan", "exact": false}, "screenshot": true}
+  ],
+  "save": {"role": "button", "name": "Save", "exact": true},
+  "saved_pattern": "CRQ\\d{6,15}",
+  "date_format": "%m/%d/%Y %I:%M %p"
+}

@@ -250,3 +250,21 @@ Open `/network-automation/` from OWL Home to track `.json` and README files. It 
 The PDF explorer checks for a scheduled pull every minute while OWL is running. The next regular run is three Monday–Friday days after a completed scheduled pull (weekdays counted in UTC). On first setup it uses the last completed pull date, or waits three weekdays if no pull exists. Each automatic attempt tests the configured connection before starting. Failed connection checks, partial failures, interrupted jobs and cancellations retry after two hours until a complete success. The schedule and current job are stored in SQLite, survive restart, and never overlap an active manual pull. There is no scheduler for NAAS in this change.
 
 Scheduled pulls update progress quietly and do not reload the document table or change the current selection. Refresh after completion to see newly indexed records. Both manual and scheduled Bitbucket pulls now test the connection first. NAAS and Bitbucket imports accept HTTPS clone URLs such as `/stash/scm/KEY/repository.git`, converting them to the same-server browser repository address without creating a local checkout.
+
+## Change Raise (Smart IT)
+
+Open http://127.0.0.1:8771/change-raise/. Fill a change (or load a template), choose **Fill only** or **Fill and save draft**, and run. The backend starts `app/changeraise/runner.py`, which opens a real browser window on this machine, waits while you sign in to Smart IT (the browser profile in `backend/data/change-raise/browser-profile` keeps the session for later runs), fills the create-change form field by field and stops for you to check it. It never submits a change for approval.
+
+One-time setup on the machine that runs OWL:
+
+```bash
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+```
+
+The default browser is your installed Google Chrome (best for corporate SSO). To use Playwright's own Chromium instead, choose it in Settings and run `backend/.venv/bin/python -m playwright install chromium`.
+
+How each field is found is the field map (`app/changeraise/fields.json`, editable in Settings; your copy is saved in `backend/data/change-raise/fields.json`). The shipped map is a best guess at Smart IT's labels and is marked `"verified": false`: run **Fill only**, fix any step that fails (use `npx playwright codegen <Smart IT URL>` to find locators), then set `"verified": true`. Rules the runner keeps:
+
+- A value with no step in the map is refused before the browser opens; nothing is silently dropped.
+- Dropdowns and typeaheads pick the one choice that matches; none, or several, fail the step rather than guess.
+- Each run keeps its request, the map and settings it used, screenshots, output and a Playwright trace in `backend/data/change-raise/runs/<id>/` (Git-ignored: they contain internal data).

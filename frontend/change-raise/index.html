@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OWL · Change Raise</title>
+  <link rel="icon" href="../bitbucket/assets/owl.png">
+  <link rel="stylesheet" href="style.css?v=2">
+  <script src="../bitbucket/theme.js?v=20260914-current-mode"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../home/" aria-label="OWL home"><img src="../bitbucket/assets/owl.png" alt=""><span>OWL<small>Change Raise</small></span></a>
+  <nav>
+    <a href="../home/">Home ↗</a>
+    <button id="open-settings" type="button" title="Browser, timeouts and the Smart IT field map">Settings</button>
+    <button id="theme-toggle" type="button" aria-label="Switch color theme"><span>◐</span></button>
+  </nav>
+</header>
+<p id="banner" class="banner" hidden></p>
+
+<div class="layout">
+  <form id="change" class="form" novalidate autocomplete="off">
+    <fieldset>
+      <legend>Change</legend>
+      <div class="grid">
+        <label class="wide">Smart IT template <span class="hint">optional · exact template name</span>
+          <input name="template" maxlength="254" placeholder="e.g. Firewall rule change"></label>
+        <label class="wide">Summary <span class="req">*</span> <span class="hint" id="summary-count">0/100</span>
+          <input name="summary" maxlength="100" required></label>
+        <label class="wide">Notes
+          <textarea name="notes" rows="4" maxlength="30000"></textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Classification</legend>
+      <div class="grid">
+        <label>Class <select name="change_class" data-options="change_class"></select></label>
+        <label>Impact <select name="impact" data-options="impact"></select></label>
+        <label>Urgency <select name="urgency" data-options="urgency"></select></label>
+        <label>Risk level <select name="risk_level" data-options="risk_level"></select></label>
+        <label class="wide">Reason for change <input name="reason" maxlength="254"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Service and CIs</legend>
+      <div class="grid">
+        <label class="wide">Service <span class="hint">exact name as Smart IT lists it</span>
+          <input name="service" maxlength="254"></label>
+        <label class="wide">Configuration items <span class="hint">one per line</span>
+          <textarea name="cis" rows="3"></textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Assignment</legend>
+      <div class="grid">
+        <label>Change coordinator group <input name="coordinator_group" maxlength="254"></label>
+        <label>Change coordinator <input name="coordinator" maxlength="254"></label>
+        <label>Change manager group <input name="manager_group" maxlength="254"></label>
+        <label>Change manager <input name="manager" maxlength="254"></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Schedule <span class="hint">your Smart IT profile's time zone</span></legend>
+      <div class="grid">
+        <label>Scheduled start <input type="datetime-local" name="scheduled_start"></label>
+        <label>Scheduled end <input type="datetime-local" name="scheduled_end"></label>
+        <p class="duration wide" id="duration"></p>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Plans</legend>
+      <div class="grid">
+        <label class="wide">Implementation plan <textarea name="implementation_plan" rows="4" maxlength="30000"></textarea></label>
+        <label class="wide">Test plan <textarea name="test_plan" rows="3" maxlength="30000"></textarea></label>
+        <label class="wide">Backout plan <textarea name="backout_plan" rows="3" maxlength="30000"></textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Additional fields <span class="hint">team-specific fields, found in Smart IT by their label</span></legend>
+      <div id="extra"></div>
+      <button type="button" id="add-extra" class="small">+ Add field</button>
+    </fieldset>
+
+    <div class="form-actions">
+      <button type="button" id="validate">Check</button>
+      <button type="button" id="save-template">Save as template…</button>
+      <button type="button" id="clear" class="quiet">Clear form</button>
+      <span id="form-status" class="muted" aria-live="polite"></span>
+    </div>
+  </form>
+
+  <aside class="side">
+    <section class="panel">
+      <h2>Run in Smart IT</h2>
+      <div class="modes" role="radiogroup" aria-label="What the run does">
+        <label><input type="radio" name="mode" value="fill" checked> <strong>Fill only</strong><span>Fills the form and stops. You check it and save it yourself.</span></label>
+        <label><input type="radio" name="mode" value="save"> <strong>Fill and save draft</strong><span>Also presses Save and records the CRQ. It never submits for approval.</span></label>
+      </div>
+      <div class="run-actions">
+        <button type="button" id="run" class="primary">Open Smart IT and fill</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </div>
+      <div id="run-state" class="run" hidden></div>
+    </section>
+
+    <section class="panel">
+      <h2>Templates</h2>
+      <ul id="templates" class="list"><li class="muted">None yet. Fill the form and choose “Save as template…”.</li></ul>
+    </section>
+
+    <section class="panel">
+      <h2>Recent runs</h2>
+      <ul id="history" class="list"><li class="muted">No runs yet.</li></ul>
+    </section>
+  </aside>
+</div>
+
+<dialog id="settings">
+  <form method="dialog" class="settings">
+    <h2>Settings</h2>
+    <div class="grid">
+      <label>Browser
+        <select name="browser">
+          <option value="chrome">Google Chrome (installed)</option>
+          <option value="msedge">Microsoft Edge (installed)</option>
+          <option value="chromium">Playwright's Chromium</option>
+        </select></label>
+      <label>Browser path <span class="hint">optional; overrides the browser</span><input name="executable_path"></label>
+      <label>Sign-in wait (s) <input type="number" name="login_timeout_s" min="10" max="1800"></label>
+      <label>Wait per field (s) <input type="number" name="step_timeout_s" min="3" max="120"></label>
+      <label>Slow motion (ms) <span class="hint">pause between browser actions</span><input type="number" name="slow_mo_ms" min="0" max="2000"></label>
+      <div class="checks">
+        <label class="check"><input type="checkbox" name="keep_open"> Keep the window open after filling</label>
+        <label class="check"><input type="checkbox" name="trace"> Record a Playwright trace</label>
+        <label class="check"><input type="checkbox" name="headless"> Hidden browser (no window; sign-in impossible)</label>
+      </div>
+    </div>
+    <div class="dialog-actions"><button type="button" id="save-settings" class="primary">Save settings</button><span id="settings-status" class="muted"></span></div>
+
+    <h3>Smart IT field map <span id="fields-state" class="tag"></span></h3>
+    <p class="muted small-text">How each field is found on Smart IT's form. Steps run in order. A locator is one of
+      <code>label</code>, <code>placeholder</code>, <code>role</code>+<code>name</code>, <code>text</code>, <code>testid</code> or <code>css</code>;
+      kinds are <code>text</code>, <code>textarea</code>, <code>select</code>, <code>typeahead</code>, <code>date</code>, <code>checkbox</code>.
+      Use <code>{"action": "click", "locator": …}</code> to open a tab or section first. To find selectors, run
+      <code>npx playwright codegen &lt;Smart IT URL&gt;</code> and click through a change. Set <code>"verified": true</code> once every field fills correctly.</p>
+    <textarea id="fields" class="code" rows="18" spellcheck="false"></textarea>
+    <div class="dialog-actions">
+      <button type="button" id="save-fields" class="primary">Save field map</button>
+      <button type="button" id="reset-fields">Reset to OWL's default</button>
+      <span id="fields-status" class="muted"></span>
+      <button type="submit" class="push-right">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="script.js?v=1"></script>
+<script src="/home/app-open.js?v=1" data-app="change"></script>
+</body>
+</html>

@@ -21,6 +21,7 @@ APPS = {
     "compare": "Compare",
     "json": "JSON Visualizer",
     "inventory": "AWS Inventory",
+    "change": "Change Raise",
 }
 # Tables in the main database, by app (full-text indexes keep their shadow tables
 # under the same prefix).
@@ -31,6 +32,7 @@ PREFIXES = (
     ("compare_", "compare"),
     ("aws_", "json"),
     ("json_viz_", "json"),
+    ("change_raise_", "change"),
 )
 BITBUCKET_TABLES = {
     "documents", "repositories", "tracked_projects", "failed_documents", "jobs",
@@ -130,6 +132,20 @@ def measure():
     if inventory_bytes:
         sizes["inventory"] += inventory_bytes
         files.append({"name": aws_inventory.folder().name, "bytes": inventory_bytes})
+    # Change Raise: run screenshots and traces, and its browser profile.
+    from app.changeraise import store as change_store
+
+    change_folder = change_store.folder()
+    change_bytes = 0
+    for root, _, names in os.walk(change_folder):
+        for name in names:
+            try:  # Chrome adds and removes profile files while it runs
+                change_bytes += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    if change_bytes:
+        sizes["change"] += change_bytes
+        files.append({"name": change_folder.name, "bytes": change_bytes})
     return {
         "apps": [{"app": app, "name": APPS[app], "bytes": sizes[app]} for app in APPS],
         "total_bytes": sum(item["bytes"] for item in files),
