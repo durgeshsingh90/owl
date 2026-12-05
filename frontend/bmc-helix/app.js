@@ -186,7 +186,7 @@
     const touched = new Set();
     const ASSETS = "Tech assets (every column)";
     const REQUIRED = {program_name: "Program name", product_name: "Product name", product_type: "Product type",
-      product_id: "Product ID", product_uuid: "Product UUID", use_case: "Approved pattern", summary: "Summary", description: "Description",
+      product_id: "Product ID", product_uuid: "Product UUID", 
       envs: "Environments involved", clouds: "Clouds involved"};
     function missing() {
       const gaps = Object.keys(REQUIRED).filter(k => Array.isArray(state[k]) ? !state[k].length : !String(state[k] || "").trim());
@@ -197,7 +197,7 @@
     function markMissing() {
       const form = $("#project-form"), gaps = new Set(missing());
       const show = k => gaps.has(k) && (checkedAll || touched.has(k));
-      form.querySelectorAll("input[name], select[name=use_case], textarea[name=summary], textarea[name=description]")
+      form.querySelectorAll("input[name]")
         .forEach(el => { if (el.name in REQUIRED) el.classList.toggle("invalid", show(el.name)); });
       form.querySelectorAll("[data-asset]").forEach(el => el.classList.toggle("invalid",
         (checkedAll || touched.has("tech_assets")) && !String(state.tech_assets[+el.dataset.asset][el.dataset.key] || "").trim()));
@@ -257,16 +257,6 @@
               <td><button type="button" class="link-button" data-remove-asset="${i}" aria-label="Remove tech asset ${i + 1}">Remove</button></td></tr>`).join("")}</tbody></table></div>
           </section>
 
-          <section class="card"><h2>Approved pattern &amp; change text</h2><div class="form-grid">
-            <label class="field">Approved pattern (use case)<select name="use_case" required><option value="">Choose a use case</option>${useCaseOptions()}</select></label>
-            <div class="field wide">${patternNote()}</div>
-            <label class="field wide"><span style="display:flex;justify-content:space-between;gap:12px"><span>Summary</span><span id="counter" class="counter${n > limit ? " over" : ""}">${n} / ${limit} words</span></span>
-              <textarea name="summary" rows="3" class="${n > limit ? "over" : ""}">${esc(state.summary)}</textarea>
-              <small>Used for each change, prefixed with the environment, for example [DEV].</small></label>
-            <label class="field wide">Description<textarea name="description" rows="6">${esc(state.description)}</textarea>
-              <small>Account IDs, regions and VPCs are added per environment when each change is raised.</small></label>
-          </div></section>
-
           <section class="card"><h2>Scope</h2>
             <fieldset><legend>Environments involved</legend><div class="toggles">${ENVS.map(e =>
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
@@ -309,14 +299,7 @@
       const form = $("#project-form");
       form.querySelectorAll("input[name], textarea[name], select[name]").forEach(el => el.addEventListener("input", () => {
         state[el.name] = el.value;
-        if (el.name === "summary") {
-          const n = words(el.value), over = n > limit;
-          $("#counter").textContent = `${n} / ${limit} words`;
-          $("#counter").classList.toggle("over", over);
-          el.classList.toggle("over", over);
-        }
       }));
-      form.querySelector("select[name=use_case]").addEventListener("change", render);
       form.querySelectorAll("input[name], textarea[name], select[name]").forEach(el => {
         el.addEventListener("blur", () => { if (el.name in REQUIRED) { touched.add(el.name); markMissing(); } });
         el.addEventListener("input", () => { if (el.name in REQUIRED) markMissing(); });
