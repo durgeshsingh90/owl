@@ -54,3 +54,6 @@ on-prem and AWS shared services the same way: versioned JSON uploads, diffs, his
 - An AWS service can live in **several accounts** (mc-secureaccess-nonp and mc-secureaccess-prod): one row per account,
   each with its region (`places` in the API; `account`/`region` stay the first one). The rail lists it under each account.
 - Copy buttons show a tick and "Copied" for a second.
+- A service page has two tabs: **Details** (every environment on one page, each in its own coloured block with its
+  per-environment sections such as firewall targets and DNS, a bar to jump between them, and Copy N IPs per block)
+  and **JSON & settings** (current JSON, version history, delete). Variants such as stage_int sit after their environment.

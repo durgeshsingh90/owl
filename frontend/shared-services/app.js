@@ -14,8 +14,10 @@
   const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const chip = ([t, k]) => `<span class="chip ${k}">${esc(t)}</span>`;
   const when = v => { if (!v) return "—"; const d = new Date(v); return Number.isNaN(d.getTime()) ? v : d.toLocaleString(undefined, {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"}); };
-  const envSort = list => [...list].sort((a, b) => (ENV_ORDER.indexOf(a) + 1 || 99) - (ENV_ORDER.indexOf(b) + 1 || 99));
-  const envClass = e => ENV_ORDER.includes(e) ? `env env-${e}` : "env";
+  // dev, stage, stage_int, mtf, prod, prod_b2e: a variant sits right after its environment.
+  const envRank = e => { const base = ENV_ORDER.findIndex(x => e === x || e.startsWith(x + "_")); return (base < 0 ? 99 : base) * 2 + (ENV_ORDER.includes(e) ? 0 : 1); };
+  const envSort = list => [...list].sort((a, b) => envRank(a) - envRank(b) || a.localeCompare(b));
+  const envClass = e => { const base = ENV_ORDER.find(x => e === x || e.startsWith(x + "_")); return base ? `env env-${base}` : "env"; };
   const label = k => String(k).replace(/_/g, " ");
 
   async function call(path, method = "GET", body) {
@@ -217,7 +219,9 @@
   async function servicePage(slug, params) {
     const [s, {locations, aws_accounts: awsAccounts = []}] = await Promise.all([call(`/services/${encodeURIComponent(slug)}`), call("/locations")]);
     const envs = envSort(Object.keys(s.data.environments || {}));
-    const tab = params.get("tab") || "env";
+    // Two tabs: every environment on one page, and JSON & settings (history and the JSON). Old links
+    // (?tab=history, ?env=…) land on the right one.
+    const tab = ["json", "history"].includes(params.get("tab")) ? "json" : "details";
     const env = envs.includes(params.get("env")) ? params.get("env") : envs[0];
     const link = extra => `#/service/${encodeURIComponent(slug)}?` + new URLSearchParams(extra).toString();
     const others = Object.entries(s.data).filter(([k]) => !["application", "source_file", "environments"].includes(k));
@@ -247,21 +251,38 @@
             <div class="actions"><button class="button" type="submit">Save</button><span id="loc-msg"></span></div></form></section>
 `;
     let body = "";
-    if (tab === "env" && env) {
-      // Top-level sections keyed by environment (firewall_targets.mtf, dns_entries.mtf_ksc) shown with this environment.
-      const keyed = others.filter(([, v]) => v && typeof v === "object" && !Array.isArray(v)).map(([section, v]) => {
-        const mine = Object.fromEntries(Object.entries(v).filter(([k]) => k === env || (k.startsWith(env + "_") && !envs.includes(k))));
+    if (tab === "details") {
+      // Every environment on one page, each in its own block: its values, then the sections kept per
+      // environment (firewall_targets.mtf, dns_entries.mtf_ksc), with a bar to jump between them.
+      const keyedFor = e => others.filter(([, v]) => v && typeof v === "object" && !Array.isArray(v)).map(([section, v]) => {
+        const mine = Object.fromEntries(Object.entries(v).filter(([k]) => k === e || (k.startsWith(e + "_") && !envs.includes(k))));
         return [section, mine];
       }).filter(([, mine]) => Object.keys(mine).length);
-      const plainOthers = others.filter(([k, v]) => !(v && typeof v === "object" && !Array.isArray(v)));
-      body = `<section class="card ${envClass(env)}"><div class="card-head"><h2>${esc(ENV_LABEL[env] || env)}</h2>${(n => n.length ? copyBtn(n.join("\n"), `all ${n.length} IPs in ${ENV_LABEL[env] || env}`, `Copy ${n.length} IPs`) : "")(ips(s.data.environments[env]))}</div>${render(s.data.environments[env])}</section>
-        ${keyed.map(([section, mine]) => `<section class="card"><div class="card-head"><h2>${esc(label(section))} · ${esc(ENV_LABEL[env] || env)}</h2>${(n => n.length > 1 ? copyBtn(n.join("\n"), `all ${n.length} IPs`, `Copy ${n.length} IPs`) : "")(ips(mine))}</div>${render(Object.keys(mine).length === 1 && mine[env] !== undefined ? mine[env] : mine)}</section>`).join("")}
-        ${plainOthers.length ? `<section class="card"><h2>About</h2>${render(Object.fromEntries(plainOthers))}</section>` : ""}`;
-    } else if (tab === "history") {
-      // Every version, newest first: when it was uploaded, from which file, and exactly what it changed.
+      const used = new Set(envs.flatMap(e => keyedFor(e).map(([section]) => section)));
+      const plainOthers = others.filter(([k, v]) => !(v && typeof v === "object" && !Array.isArray(v)) || !used.has(k));
+      const ipsBtn = (value, what) => (n => n.length ? copyBtn(n.join("\n"), `all ${n.length} IPs ${what}`, `Copy ${n.length} IP${n.length === 1 ? "" : "s"}`) : "")(ips(value));
+      body = `
+        ${envs.length > 1 ? `<nav class="env-jump" aria-label="Environments">${envs.map(e => `<a href="#env-${esc(e)}" data-jump="${esc(e)}" class="${envClass(e)}">${esc(ENV_LABEL[e] || e)}</a>`).join("")}</nav>` : ""}
+        ${plainOthers.length ? `<section class="card"><h2>About</h2>${render(Object.fromEntries(plainOthers))}</section>` : ""}
+        ${envs.map(e => {
+          const keyed = keyedFor(e);
+          const everything = {env: s.data.environments[e], ...Object.fromEntries(keyed)};
+          return `<section class="env-block ${envClass(e)}" id="env-${esc(e)}">
+            <div class="env-block-head"><h2>${esc(ENV_LABEL[e] || e)}</h2>${ipsBtn(everything, `in ${ENV_LABEL[e] || e}`)}</div>
+            <div class="env-block-body">
+              ${render(s.data.environments[e])}
+              ${keyed.map(([section, mine]) => `<div class="env-sub"><div class="card-head"><h3>${esc(label(section))}</h3>${(n => n.length > 1 ? copyBtn(n.join("\n"), `all ${n.length} IPs`, `Copy ${n.length} IPs`) : "")(ips(mine))}</div>
+                ${render(Object.keys(mine).length === 1 && mine[e] !== undefined ? mine[e] : mine)}</div>`).join("")}
+            </div></section>`;
+        }).join("")}
+        ${!envs.length ? `<div class="empty"><strong>No environments in this JSON.</strong></div>` : ""}`;
+    } else {
+      // JSON & settings: the version history, the current JSON, and deleting the service.
       const {versions} = await call(`/services/${encodeURIComponent(slug)}/history`);
       const v = params.get("v") ? +params.get("v") : null;
-      body = `<section class="card"><div class="card-head"><div><h2>Version history</h2><p>${versions.length} upload${versions.length === 1 ? "" : "s"}; first on ${esc(when(versions[versions.length - 1]?.uploaded_at))}. Each keeps the exact JSON file that was uploaded.</p></div></div>
+      body = `<section class="card"><div class="card-head"><h2>Current JSON (v${s.version})</h2><div class="actions">${copyBtn(JSON.stringify(s.data, null, 2), "the JSON", "Copy JSON")}<a href="${API}/services/${encodeURIComponent(slug)}/versions/${s.version}/download">Download</a></div></div>
+        <details${params.get("json") === "1" ? " open" : ""}><summary class="link-button" style="text-decoration:none">Show the JSON</summary><pre class="json">${esc(JSON.stringify(s.data, null, 2))}</pre></details></section>
+        <section class="card"><div class="card-head"><div><h2>Version history</h2><p>${versions.length} upload${versions.length === 1 ? "" : "s"}; first on ${esc(when(versions[versions.length - 1]?.uploaded_at))}. Each keeps the exact JSON file that was uploaded.</p></div></div>
         <ol class="timeline">${versions.map(x => `<li id="v${x.version}"${x.version === v ? ' class="focus"' : ""}>
           <div class="tl-head"><strong>v${x.version}</strong>${x.version === s.version ? chip(["Current", "ok"]) : ""}
             <span>Uploaded <strong>${esc(when(x.uploaded_at))}</strong></span>
@@ -270,10 +291,7 @@
             <a href="${API}/services/${encodeURIComponent(slug)}/versions/${x.version}/download">JSON copy</a></div>
           ${x.note ? `<p class="tl-note">${esc(x.note)}</p>` : ""}
           ${x.version === 1 ? `<details><summary class="link-button" style="text-decoration:none">Show the ${x.changes.length} values</summary>${changesTable(x.changes)}</details>`
-            : changesTable(x.changes)}</li>`).join("")}</ol></section>`;
-    } else {
-      body = `<section class="card"><div class="card-head"><h2>Current JSON (v${s.version})</h2><div class="actions">${copyBtn(JSON.stringify(s.data, null, 2), "the JSON", "Copy JSON")}<a href="${API}/services/${encodeURIComponent(slug)}/versions/${s.version}/download">Download</a></div></div>
-        <pre class="json">${esc(JSON.stringify(s.data, null, 2))}</pre></section>
+            : changesTable(x.changes)}</li>`).join("")}</ol></section>
         <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from Shared Services. The JSON copies on disk stay.</p>
           <div class="actions"><input type="text" id="confirm" placeholder="Type ${esc(slug)}" aria-label="Type the service id to confirm" style="max-width:220px"><button class="button danger" id="delete" type="button">Delete</button></div><div id="del-error"></div></details>`;
     }
@@ -291,10 +309,16 @@
         <label class="button small attach">Attach PDF<input type="file" id="attach" accept=".pdf,application/pdf" multiple hidden></label>
         <span id="doc-msg"></span>
       </section>
-      <nav class="tabs" role="tablist">${envs.map(e => `<a role="tab" href="${link({env: e})}" aria-selected="${tab === "env" && e === env}">${esc(ENV_LABEL[e] || e)}</a>`).join("")}
-        <a role="tab" href="${link({tab: "history"})}" aria-selected="${tab === "history"}">History · ${s.versions.length}</a>
-        <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings</a></nav>
+      <nav class="tabs" role="tablist"><a role="tab" href="${link({})}" aria-selected="${tab === "details"}">Details${envs.length ? ` · ${envs.length} environment${envs.length === 1 ? "" : "s"}` : ""}</a>
+        <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}</a></nav>
       ${body}`;
+    view.querySelectorAll("[data-jump]").forEach(a => a.addEventListener("click", event => {
+      event.preventDefault();
+      document.getElementById(`env-${a.dataset.jump}`).scrollIntoView({block: "start", behavior: "smooth"});
+    }));
+    if (tab === "details" && params.get("env") && envs.includes(params.get("env"))) {
+      setTimeout(() => document.getElementById(`env-${params.get("env")}`).scrollIntoView({block: "start"}), 50);
+    }
     const focus = view.querySelector(".timeline li.focus");
     if (focus) setTimeout(() => focus.scrollIntoView({block: "start", behavior: "smooth"}), 50);
     const locCard = $("#loc-card");

@@ -252,3 +252,14 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 .place-name{padding-bottom:10px;font-size:13px}
 .place-x{border:1px solid var(--line-strong);border-radius:9px;height:40px;width:40px}
 @media (max-width:800px){.place-row{grid-template-columns:1fr 1fr}}
+
+/* Details tab: every environment in its own block */
+.env-jump{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;background:var(--bg)}
+.env-jump a{padding:6px 14px;border-radius:999px;border:1.5px solid var(--edge,var(--line-strong));background:var(--tint,var(--surface));font-weight:700;font-size:13px;text-decoration:none;color:var(--ink,var(--text))}
+.env-jump a:hover{border-color:var(--accent)}
+.env-block{border:1.5px solid var(--edge,var(--line));border-radius:14px;background:var(--surface);overflow:hidden;scroll-margin-top:64px}
+.env-block-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);border-left:6px solid var(--solid,var(--accent));background:var(--tint,var(--raised))}
+.env-block-head h2{margin:0;font-size:18px;color:var(--ink,var(--text))}
+.env-block-body{padding:16px 18px;display:flex;flex-direction:column;gap:16px}
+.env-sub{border-top:1px dashed var(--line);padding-top:14px;display:flex;flex-direction:column;gap:10px}
+.env-sub h3{margin:0;font-size:15px}
