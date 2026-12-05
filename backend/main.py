@@ -146,7 +146,7 @@ async def validation_error(request, error):
 
 
 from app.api.aws_inventory import router as aws_inventory_router
-from app.api.change_pilot import router as change_pilot_router
+from app.api.bmc_helix import router as bmc_helix_router
 from app.api.bookmarks import router as bookmarks_router
 from app.api.compare import router as compare_router
 from app.api.home import router as home_router
@@ -157,7 +157,7 @@ from app.api.tracker import router as tracker_router
 from app.api.workspace import router as workspace_router
 
 app.include_router(aws_inventory_router)
-app.include_router(change_pilot_router)
+app.include_router(bmc_helix_router)
 app.include_router(bookmarks_router)
 app.include_router(compare_router)
 app.include_router(home_router)
@@ -184,7 +184,7 @@ for name in (
     "compare",
     "json-visualizer",
     "aws-inventory",
-    "change-pilot",
+    "bmc-helix",
     "vendor",
 ):
     app.mount("/" + name, StaticFiles(directory=frontend / name, html=True), name=name)

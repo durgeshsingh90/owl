@@ -1,6 +1,6 @@
-# Change Pilot — instructions for Claude Code
+# BMC Helix — instructions for Claude Code
 
-Change Pilot is a module inside the **OWL** app. It prepares and raises Mastercard BMC Smart IT change
+BMC Helix is a module inside the **OWL** app. It prepares and raises Mastercard BMC Smart IT change
 records for approved connectivity patterns, environment by environment (Dev → Stage → MTF → Prod),
 so the owner stops making manual-entry mistakes.
 

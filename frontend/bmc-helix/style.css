@@ -1,4 +1,4 @@
-/* Change Pilot: OWL's app look (same tokens as AWS Inventory) plus one colour per environment. */
+/* BMC Helix: OWL's app look (same tokens as AWS Inventory) plus one colour per environment. */
 :root{color-scheme:light;--bg:#f5f6f8;--surface:#fff;--raised:#f7f9fc;--text:#18283a;--muted:#5b6777;--line:#e3e8ef;--line-soft:#eef1f5;--line-strong:#c9d3df;
   --accent:#2769bc;--accent-text:#fff;--soft:#edf3fb;--soft-text:#1f5799;--rail:#101f31;--rail-text:#d3deec;--rail-muted:#a9b9cd;--rail-active:#21364f;
   --ok-bg:#e6f4ea;--ok:#1d6b37;--bad-bg:#fdecea;--bad:#a8261b;--warn-bg:#fff4dc;--warn:#7a4f00;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;

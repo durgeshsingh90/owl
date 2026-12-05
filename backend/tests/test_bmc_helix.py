@@ -1,4 +1,4 @@
-"""Change Pilot: projects, readiness checks, the changes register and its gates, rules, on-prem uploads."""
+"""BMC Helix: projects, readiness checks, the changes register and its gates, rules, on-prem uploads."""
 
 import os
 import shutil
@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from main import app
 
-API = "/api/change-pilot"
+API = "/api/bmc-helix"
 DEV, STAGE, MTF, PROD = "111111111111", "222222222222", "333333333333", "444444444444"
 UUID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
@@ -62,7 +62,7 @@ class ChangePilotTest(unittest.TestCase):
         os.makedirs(self.inventory)
         fake_inventory(self.inventory, datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
         self.env = patch.dict(os.environ, {
-            "OWL_CHANGE_PILOT_DB_PATH": os.path.join(self.tmp, "change-pilot.db"),
+            "OWL_BMC_HELIX_DB_PATH": os.path.join(self.tmp, "bmc-helix.db"),
             "OWL_AWS_INVENTORY_DIR": self.inventory,
         })
         self.env.start()
@@ -357,7 +357,7 @@ class ChangePilotPhaseTwoTest(ChangePilotTest):
         import http.server
         import threading
         import time as _time
-        from app.changepilot import smartit
+        from app.bmchelix import smartit
         if not smartit.playwright_ready():
             self.skipTest("Playwright is not installed")
         from playwright.sync_api import sync_playwright
@@ -377,8 +377,8 @@ class ChangePilotPhaseTwoTest(ChangePilotTest):
             pid = self.ready_project()
             self.client.put(f"{API}/settings/smartit", json={
                 "smartit_create_url": f"http://127.0.0.1:{server.server_address[1]}/index.html", "browser_channel": "chromium",
-                "crq_wait_minutes": 2, "smartit_date_format": "%m/%d/%Y %I:%M %p", "field_map": __import__("app.changepilot.catalog", fromlist=["x"]).DEFAULT_FIELD_MAP})
-            with patch.dict(os.environ, {"OWL_CHANGE_PILOT_HEADLESS": "1"}):
+                "crq_wait_minutes": 2, "smartit_date_format": "%m/%d/%Y %I:%M %p", "field_map": __import__("app.bmchelix.catalog", fromlist=["x"]).DEFAULT_FIELD_MAP})
+            with patch.dict(os.environ, {"OWL_BMC_HELIX_HEADLESS": "1"}):
                 started = self.client.post(f"{API}/projects/{pid}/smartit", params={"env": "dev", "force": True})
             if started.status_code == 409 and "Playwright" in started.text:
                 self.skipTest(started.text)

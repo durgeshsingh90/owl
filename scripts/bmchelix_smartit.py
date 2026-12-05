@@ -1,6 +1,6 @@
-"""Fill a Smart IT change form from a Change Pilot job, read every field back, and wait for the user to save.
+"""Fill a Smart IT change form from a BMC Helix job, read every field back, and wait for the user to save.
 
-Started by OWL (Change Pilot › Raise change) as: python scripts/changepilot_smartit.py <job-folder>
+Started by OWL (BMC Helix › Raise change) as: python scripts/bmchelix_smartit.py <job-folder>
 The folder holds job.json (written by OWL); this script writes status.json as it goes, plus
 screenshots. It NEVER clicks Save or Submit. After the user saves in the browser, it captures the
 new CRQ number from the page and finishes. A file named "stop" in the folder stops it.
@@ -243,7 +243,7 @@ def main(folder):
             context.close()
             return 1
     except Stopped:
-        job.write(phase="stopped", message="Stopped. Nothing was saved by Change Pilot.")
+        job.write(phase="stopped", message="Stopped. Nothing was saved by BMC Helix.")
         return 130
     except Exception as error:  # noqa: BLE001 - the UI shows the reason
         job.write(phase="failed", message=str(error).splitlines()[0][:500])

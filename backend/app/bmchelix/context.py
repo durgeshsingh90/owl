@@ -8,7 +8,7 @@ import json
 import re
 from datetime import datetime
 
-from app.changepilot import catalog
+from app.bmchelix import catalog
 
 PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")
 
@@ -44,7 +44,14 @@ def smartit_date(value, fmt):
 def context(project, env, plan, use_case, settings, work_items=(), excel=None):
     label = catalog.ENV_LABELS[env]
     accounts = {a["cloud"]: a for a in project.get("cloud_accounts", []) if a["env"] == env}
-    aws, azure = accounts.get("aws", {}), accounts.get("azure", {})
+    aws, azure = dict(accounts.get("aws", {})), accounts.get("azure", {})
+    if aws.get("account_id"):
+        # AWS Inventory is the source of truth: the account's name is read now, not the copy saved with the project.
+        from app.bmchelix import inventory
+
+        live = inventory.aws_account(aws["account_id"])
+        if live:
+            aws["account_name"] = live["name"] or live["profile"] or aws.get("account_name", "")
     window = (plan.get("windows") or {}).get(env, {})
     zones = ", ".join(f"{catalog.ZONES[z['site']]['label']} {z['zone']}" for z in project.get("zones", []) if z["site"] in catalog.ZONES)
     assets = project.get("tech_assets", [])

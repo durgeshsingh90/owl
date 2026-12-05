@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-from app.changepilot import catalog, context, store
+from app.bmchelix import catalog, context, store
 
 CELL = re.compile(r"^(?:(?P<sheet>[^!]{1,31})!)?(?P<cell>[A-Z]{1,3}[1-9][0-9]{0,6})$")
 MAX_TEMPLATE_BYTES = 5 * 1024 * 1024

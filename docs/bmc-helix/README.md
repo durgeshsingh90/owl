@@ -1,8 +1,8 @@
-# Change Pilot (OWL app)
+# BMC Helix (OWL app)
 
 Prepare BMC Smart IT change records for approved patterns, Dev → Stage → MTF → Prod, fill Smart IT
 automatically, and track every change number raised. Open it from OWL Home, or
-http://127.0.0.1:8771/change-pilot/.
+http://127.0.0.1:8771/bmc-helix/.
 
 ## Setup (once)
 ```bash
@@ -25,11 +25,11 @@ Playwright drives your installed Chrome (or Edge): no `playwright install` downl
 | Connections | AWS Inventory status, on-prem JSON uploads, settings, **Smart IT automation**: create URL, browser, wait time, date format, field map |
 
 ## Code
-`backend/app/api/change_pilot.py` (API) · `backend/app/changepilot/` (store, catalog, readiness, inventory,
-discovery, excel, context placeholders, smartit jobs) · `scripts/changepilot_smartit.py` (Playwright worker) ·
-`frontend/change-pilot/` · `backend/tests/test_change_pilot.py`.
+`backend/app/api/bmc_helix.py` (API) · `backend/app/bmchelix/` (store, catalog, readiness, inventory,
+discovery, excel, context placeholders, smartit jobs) · `scripts/bmchelix_smartit.py` (Playwright worker) ·
+`frontend/bmc-helix/` · `backend/tests/test_bmc_helix.py`.
 
-Data: `backend/data/change-pilot.db` and `backend/data/change-pilot/` (Excel, templates, Smart IT jobs with
+Data: `backend/data/bmc-helix.db` and `backend/data/bmc-helix/` (Excel, templates, Smart IT jobs with
 screenshots, the browser profile that keeps the Smart IT SSO session). AWS details are read live from the
 AWS Inventory database.
 

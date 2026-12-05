@@ -1,8 +1,8 @@
-"""Smart IT automation jobs: start scripts/changepilot_smartit.py, follow it, record the CRQ it captures.
+"""Smart IT automation jobs: start scripts/bmchelix_smartit.py, follow it, record the CRQ it captures.
 
 One job at a time. The worker runs with the same Python as OWL's backend and opens the installed
-Chrome (or Edge) with Change Pilot's own browser profile, so the Smart IT SSO session is kept
-between runs. Change Pilot never saves in Smart IT; the engineer does.
+Chrome (or Edge) with BMC Helix's own browser profile, so the Smart IT SSO session is kept
+between runs. BMC Helix never saves in Smart IT; the engineer does.
 """
 
 import importlib.util
@@ -14,9 +14,9 @@ import sys
 import time
 from pathlib import Path
 
-from app.changepilot import catalog, context, store
+from app.bmchelix import catalog, context, store
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "changepilot_smartit.py"
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "bmchelix_smartit.py"
 ACTIVE = ("starting", "waiting_login", "filling", "verifying", "waiting_save")
 _processes: dict[int, subprocess.Popen] = {}
 
@@ -97,7 +97,7 @@ def start(project, env, values, settings):
         db.execute("UPDATE smartit_jobs SET folder = ? WHERE id = ?", (str(folder), job_id))
     spec = {"url": settings.get("smartit_create_url"), "channel": settings.get("browser_channel", "chrome"),
             "profile_dir": str(profile), "wait_minutes": int(settings.get("crq_wait_minutes", 20)), "fields": rendered,
-            "headless": bool(os.environ.get("OWL_CHANGE_PILOT_HEADLESS"))}
+            "headless": bool(os.environ.get("OWL_BMC_HELIX_HEADLESS"))}
     (folder / "job.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
     log = open(folder / "worker.log", "w", encoding="utf-8")  # noqa: SIM115 - the child keeps it
     kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}

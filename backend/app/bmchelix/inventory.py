@@ -8,7 +8,7 @@ import json
 from contextlib import closing
 from datetime import datetime, timezone
 
-from app.changepilot import catalog, store
+from app.bmchelix import catalog, store
 
 
 def age_days(stamp):

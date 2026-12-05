@@ -1,4 +1,4 @@
-"""Change Pilot's own SQLite database: projects, cloud accounts, changes, use cases, rules, uploads."""
+"""BMC Helix's own SQLite database: projects, cloud accounts, changes, use cases, rules, uploads."""
 
 import json
 import os
@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.changepilot import catalog
+from app.bmchelix import catalog
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -182,15 +182,15 @@ COLUMNS = (
 
 
 def data_folder():
-    """Files Change Pilot writes (Excel, templates, Smart IT jobs, browser profile), beside its database."""
-    folder = database_path().with_name("change-pilot")
+    """Files BMC Helix writes (Excel, templates, Smart IT jobs, browser profile), beside its database."""
+    folder = database_path().with_name("bmc-helix")
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
 
 def database_path():
-    default = Path(__file__).resolve().parents[2] / "data" / "change-pilot.db"
-    return Path(os.environ.get("OWL_CHANGE_PILOT_DB_PATH") or default)
+    default = Path(__file__).resolve().parents[2] / "data" / "bmc-helix.db"
+    return Path(os.environ.get("OWL_BMC_HELIX_DB_PATH") or default)
 
 
 def now():

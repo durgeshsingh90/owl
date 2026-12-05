@@ -14,7 +14,7 @@ it, and track every CRQ raised.
 ## Non-goals (for now)
 - Clicking Save/Submit in Smart IT (always the user).
 - Calling the BMC REST API (not available to SSO-only users; see 05).
-- Making infrastructure changes in AWS/Azure. Change Pilot prepares and tracks changes only.
+- Making infrastructure changes in AWS/Azure. BMC Helix prepares and tracks changes only.
 
 ## End-to-end flow
 1. **Preparation** — create a project: program/product, tech assets, scope (envs, clouds, shared

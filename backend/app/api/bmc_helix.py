@@ -1,6 +1,6 @@
-"""Change Pilot API: projects, readiness, the changes register, patterns and rules, connections.
+"""BMC Helix API: projects, readiness, the changes register, patterns and rules, connections.
 
-Change Pilot never writes to Smart IT. A change number is recorded here after the engineer
+BMC Helix never writes to Smart IT. A change number is recorded here after the engineer
 saves the change in Smart IT; the register then tracks it environment by environment.
 """
 
@@ -13,12 +13,12 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.changepilot import catalog, context, discovery, excel, inventory, readiness, smartit, store
+from app.bmchelix import catalog, context, discovery, excel, inventory, readiness, smartit, store
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
-router = APIRouter(prefix="/api/change-pilot")
+router = APIRouter(prefix="/api/bmc-helix")
 
 CRQ = re.compile(r"^CRQ\d{6,20}$")
 JSON_FIELDS = ("envs", "clouds", "zones", "shared_services")
@@ -558,7 +558,7 @@ def export_changes():
                          r["project_name"], r["use_case"], r["summary"], r["window_start"], r["window_end"],
                          r["status"], r["raised_at"], r["notes"]])
     return Response(buffer.getvalue(), media_type="text/csv",
-                    headers={"Content-Disposition": 'attachment; filename="change-pilot-changes.csv"'})
+                    headers={"Content-Disposition": 'attachment; filename="bmc-helix-changes.csv"'})
 
 
 # ------------------------------------------------------------------ patterns and rules
@@ -1100,7 +1100,7 @@ def smartit_job(job_id: int):
             try:
                 change = insert_change(db, ChangeIn(project_id=row["project_id"], env=row["env"], crq=row["crq"],
                                                     url=status.get("url", "") if str(status.get("url", "")).startswith("http") else "",
-                                                    status="pending_approval", notes="Raised with Change Pilot's Smart IT automation."),
+                                                    status="pending_approval", notes="Raised with BMC Helix's Smart IT automation."),
                                        excel_sha=sha)
                 db.execute("UPDATE smartit_jobs SET change_id = ? WHERE id = ?", (change["id"], job_id))
                 row["change_id"] = change["id"]

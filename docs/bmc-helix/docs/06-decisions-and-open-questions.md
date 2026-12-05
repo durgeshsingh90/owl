@@ -6,7 +6,7 @@
 | 2026-12-04 | Automate Smart IT through the UI with Playwright (SSO-only account, no API token). |
 | 2026-12-04 | Tool never clicks Save; user saves; CRQ captured afterwards. |
 | 2026-12-04 | Run locally on the office laptop using installed Chrome/Edge with a persistent profile. |
-| 2026-12-05 | Change Pilot is a module of the OWL app. |
+| 2026-12-05 | BMC Helix is a module of the OWL app. |
 | 2026-12-05 | AWS details come from AWS Inventory (OWL); Azure Inventory (OWL) planned; on-prem via JSON upload. |
 | 2026-12-05 | Summary limited to 80 words in the project form. |
 | 2026-12-05 | Every raised CRQ is tracked in a Changes register (link, summary, env, schedule, status). |

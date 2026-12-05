@@ -8,7 +8,7 @@ Rule-set rules that cannot be checked automatically yet are returned as a list t
 import json
 import re
 
-from app.changepilot import catalog, inventory, store
+from app.bmchelix import catalog, inventory, store
 
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 

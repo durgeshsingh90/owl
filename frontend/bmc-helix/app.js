@@ -1,13 +1,13 @@
 "use strict";
-// Change Pilot: prepare Smart IT change records for approved patterns, Dev → Stage → MTF → Prod,
-// and track every change number raised. Data comes from /api/change-pilot (its own database,
+// BMC Helix: prepare Smart IT change records for approved patterns, Dev → Stage → MTF → Prod,
+// and track every change number raised. Data comes from /api/bmc-helix (its own database,
 // plus the AWS Inventory database for account details). Pages are hash routes:
 // #/ projects, #/new, #/project/<id>[?env=dev], #/project/<id>/edit,
 // #/changes?view=env|project&status=&q=, #/patterns?tab=aws|azure|onprem, #/connections.
 (() => {
   const $ = selector => document.querySelector(selector);
   const view = $("#view");
-  const API = "/api/change-pilot";
+  const API = "/api/bmc-helix";
 
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const words = text => String(text || "").trim() ? String(text).trim().split(/\s+/).length : 0;
@@ -334,7 +334,7 @@
       ${inScope.length ? `<nav class="tabs" role="tablist">${TABS.map(([id, label]) => `<a role="tab" href="${here({tab: id})}" aria-selected="${id === tab}">${label}${id === "plan" || id === "history" ? "" : ` · ${ENV_LABEL[env]}`}</a>`).join("")}</nav>
       <div id="tab"></div>` : `<div class="empty">No environments in scope. <a href="#/project/${p.id}/edit">Edit the project</a> to choose them.</div>`}
       <details class="card"><summary><strong>Delete project</strong></summary>
-        <p class="muted">Deletes the project and its change history in Change Pilot. Nothing in Smart IT changes.</p>
+        <p class="muted">Deletes the project and its change history in BMC Helix. Nothing in Smart IT changes.</p>
         <div class="actions"><input type="text" id="delete-code" placeholder="Type ${esc(p.code)}" aria-label="Type the project code to confirm" style="max-width:220px">
           <button type="button" class="button danger" id="delete">Delete</button></div><div id="delete-error"></div></details>`;
 
@@ -514,7 +514,7 @@
           ${files.files.length ? `<div class="table-box"><table><thead><tr><th>File</th><th>Created</th><th>SHA-256</th></tr></thead><tbody>
             ${files.files.map(f => `<tr><td>${f.exists ? `<a href="${API}/excel/${f.id}/download">${esc(f.filename)}</a>` : esc(f.filename) + " (missing)"}</td><td class="muted">${esc(when(f.created_at))}</td><td class="mono muted" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 12))}…</td></tr>`).join("")}</tbody></table></div>`
             : '<p class="muted" style="margin:0">None yet. Starting the Smart IT automation makes a fresh one.</p>'}</section>
-        <section class="card"><div class="card-head"><div><h2>3 · Fill Smart IT</h2><p>Opens Smart IT in Chrome, fills the form from the field map, reads every field back, then waits for <strong>you</strong> to click Save. Change Pilot never saves.</p></div></div>
+        <section class="card"><div class="card-head"><div><h2>3 · Fill Smart IT</h2><p>Opens Smart IT in Chrome, fills the form from the field map, reads every field back, then waits for <strong>you</strong> to click Save. BMC Helix never saves.</p></div></div>
           ${!smart.playwright ? `<div class="hint">Playwright is not installed for OWL's Python. In the owl folder run <code>backend/.venv/bin/pip install playwright</code> and restart OWL. It uses your installed Chrome.</div>` : ""}
           ${dup ? `<div class="hint">Already open: <strong class="mono">${esc(dup.detail)}</strong>.</div>` : ""}
           <div class="actions">
@@ -766,7 +766,7 @@
     const aws = overview.aws;
     const fresh = age => age == null ? chip(["Never synced", "bad"]) : age > s.block_days ? chip([`${age} days old`, "bad"]) : age > s.warn_days ? chip([`${age} days old`, "warn"]) : chip([age === 0 ? "Today" : `${age} days old`, "ok"]);
     view.innerHTML = `
-      <div class="head"><div><h1>Connections</h1><p>Where project details come from. Each inventory's database is the source of truth; Change Pilot reads it live.</p></div></div>
+      <div class="head"><div><h1>Connections</h1><p>Where project details come from. Each inventory's database is the source of truth; BMC Helix reads it live.</p></div></div>
       <div class="grid">
         <section class="card"><div class="card-head"><h2>AWS Inventory</h2>${aws.ready ? chip(["Connected", "ok"]) : chip(["Not found", "bad"])}</div>
           <p class="muted" style="margin:0">OWL module. Accounts, regions and VPCs for the project form and the readiness checks.</p>
@@ -794,7 +794,7 @@
 ]</pre></details>
       </section>
       <section class="card" id="smartit"><div class="card-head"><div><h2>Smart IT automation</h2>
-          <p>How Change Pilot fills the Smart IT form. It never clicks Save. Record the real form once with <code>playwright codegen</code> and update the field map from it.</p></div>
+          <p>How BMC Helix fills the Smart IT form. It never clicks Save. Record the real form once with <code>playwright codegen</code> and update the field map from it.</p></div>
           ${smart.playwright ? chip(["Playwright installed", "ok"]) : chip(["Playwright not installed", "warn"])}</div>
         ${smart.playwright ? "" : '<div class="hint">In the owl folder run <code>backend/.venv/bin/pip install playwright</code>, then restart OWL. It drives your installed Chrome or Edge; no browser download is needed.</div>'}
         <form id="smartit-form" class="form">
@@ -888,7 +888,7 @@
       else if (parts[0] === "patterns") await patternsPage(params);
       else if (parts[0] === "connections") await connectionsPage();
       else await projectsPage();
-      document.title = `OWL · Change Pilot · ${nav[0].toUpperCase() + nav.slice(1)}`;
+      document.title = `OWL · BMC Helix · ${nav[0].toUpperCase() + nav.slice(1)}`;
     } catch (error) { failed(error); }
   }
 

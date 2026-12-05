@@ -21,7 +21,7 @@ APPS = {
     "compare": "Compare",
     "json": "JSON Visualizer",
     "inventory": "AWS Inventory",
-    "changepilot": "Change Pilot",
+    "bmchelix": "BMC Helix",
 }
 # Tables in the main database, by app (full-text indexes keep their shadow tables
 # under the same prefix).
@@ -131,13 +131,13 @@ def measure():
     if inventory_bytes:
         sizes["inventory"] += inventory_bytes
         files.append({"name": aws_inventory.folder().name, "bytes": inventory_bytes})
-    # Change Pilot keeps its own database file.
-    from app.changepilot import store as change_pilot_store
+    # BMC Helix keeps its own database file.
+    from app.bmchelix import store as bmc_helix_store
 
-    change_pilot_bytes = change_pilot_store.size_bytes()
-    if change_pilot_bytes:
-        sizes["changepilot"] += change_pilot_bytes
-        files.append({"name": change_pilot_store.database_path().name, "bytes": change_pilot_bytes})
+    bmc_helix_bytes = bmc_helix_store.size_bytes()
+    if bmc_helix_bytes:
+        sizes["bmchelix"] += bmc_helix_bytes
+        files.append({"name": bmc_helix_store.database_path().name, "bytes": bmc_helix_bytes})
     return {
         "apps": [{"app": app, "name": APPS[app], "bytes": sizes[app]} for app in APPS],
         "total_bytes": sum(item["bytes"] for item in files),
