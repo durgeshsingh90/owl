@@ -54,7 +54,7 @@
 
   async function servicesPage() {
     const {services} = await call("/services");
-    view.innerHTML = `<div class="head"><div><h1>On-prem Inventory</h1><p>On-prem service details from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
+    view.innerHTML = `<div class="head"><div><h1>On-prem Inventory</h1><p>Shared services (DAS, AKMS, API Gateway, …) from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
         <div class="actions"><a class="button primary" href="#/upload">Upload JSON</a></div></div>
       ${services.length ? [...new Set(services.map(s => s.location || "No location set"))].sort().map(loc => `<section style="display:flex;flex-direction:column;gap:12px">
         <h2 style="margin:8px 0 0;font-size:17px">${esc(loc)}</h2>
@@ -134,10 +134,10 @@
     } else {
       body = `<section class="card"><div class="card-head"><h2>Current JSON (v${s.version})</h2><a href="${API}/services/${encodeURIComponent(slug)}/versions/${s.version}/download">Download</a></div>
         <pre class="json">${esc(JSON.stringify(s.data, null, 2))}</pre></section>
-        <section class="card"><h2>Location</h2><p class="muted" style="margin:0">The on-prem site and zone this service lives in. BMC Helix uses it to check a project includes the zone.</p>
-          <form id="loc" class="actions"><select name="loc" aria-label="Site and zone" style="max-width:320px"><option value="">Not set</option>
-            ${locations.map(l => l.zones.map(z => `<option value="${esc(l.site)}|${esc(z)}"${s.site === l.site && s.zone === z ? " selected" : ""}>${esc(l.label)} › ${esc(z)}</option>`).join("")).join("")}</select>
-            <button class="button" type="submit">Save location</button><span id="loc-msg"></span></form></section>
+        <section class="card"><h2>Location</h2><p class="muted" style="margin:0">The on-prem site and zones this service lives in (one or more). BMC Helix checks a project includes at least one of them.</p>
+          <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
+            ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}
+            <div class="actions"><button class="button" type="submit">Save location</button><span id="loc-msg"></span></div></form></section>
         <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from On-prem Inventory. The JSON copies on disk stay.</p>
           <div class="actions"><input type="text" id="confirm" placeholder="Type ${esc(slug)}" aria-label="Type the service id to confirm" style="max-width:220px"><button class="button danger" id="delete" type="button">Delete</button></div><div id="del-error"></div></details>`;
     }
@@ -150,9 +150,15 @@
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings</a></nav>
       ${body}`;
     const loc = $("#loc");
+    if (loc) loc.querySelectorAll("input[data-site]").forEach(el => el.addEventListener("change", () => {
+      if (el.checked) loc.querySelectorAll("input[data-site]").forEach(o => { if (o.dataset.site !== el.dataset.site) o.checked = false; });
+    }));
     if (loc) loc.addEventListener("submit", async e => {
       e.preventDefault();
-      const [site = "", zone = ""] = loc.loc.value.split("|");
+      const ticked = [...loc.querySelectorAll("input[data-site]:checked")];
+      const sites = [...new Set(ticked.map(el => el.dataset.site))];
+      if (sites.length > 1) { $("#loc-msg").innerHTML = '<span class="chip warn">Pick zones of one site only</span>'; return; }
+      const site = sites[0] || "", zone = ticked.map(el => el.value).join(",");
       try { await call(`/services/${encodeURIComponent(slug)}/location`, "PUT", {site, zone}); $("#loc-msg").innerHTML = '<span class="chip ok">Saved</span>'; }
       catch (err) { showError($("#loc-msg"), err); }
     });

@@ -137,6 +137,23 @@ class OnpremInventoryTest(unittest.TestCase):
         self.assertEqual(moved["location"], "US Central › EZ2")
         self.assertEqual(self.client.get(f"{API}/locations").json()["locations"][0]["zones"], ["DMZ-1", "DMZ-4"])
 
+    def test_service_in_several_zones(self):
+        gw = {"application": "Example Gateway (APIGW)", "environments": {"stage": {"inbound": {"ips": ["192.0.2.10"]}},
+                                                                       "prod": {"snat": {"ez1": "192.0.2.20"}}}}
+        self.client.post(f"{API}/upload", json=body(gw))
+        got = self.client.get(f"{API}/services/apigw").json()
+        self.assertEqual((got["site"], got["zones"], got["location"]), ("us_central", ["EZ1", "EZ2", "EZ3"], "US Central › EZ1 / EZ2 / EZ3"))
+        moved = self.client.put(f"{API}/services/apigw/location", json={"site": "us_central", "zone": "EZ3,EZ1"}).json()
+        self.assertEqual(moved["zones"], ["EZ1", "EZ3"])
+        self.assertEqual(self.client.put(f"{API}/services/apigw/location", json={"site": "us_central", "zone": "EZ1,DMZ-4"}).status_code, 400)
+        self.assertEqual(self.client.get(f"{API}/services/apigw/env/stage").status_code, 200)
+
+    def test_named_service_slug(self):
+        her = {"application": "Heracles Web Authentication", "environments": {"prod_b2e": {"stl": {"runtime_ips": ["192.0.2.30"]}}}}
+        self.client.post(f"{API}/upload", json=body(her))
+        got = self.client.get(f"{API}/services/heracles").json()
+        self.assertEqual(got["location"], "US Traditional › DMZ-1")
+
     def test_delete_needs_confirmation(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))
         self.assertEqual(self.client.delete(f"{API}/services/eas").status_code, 400)

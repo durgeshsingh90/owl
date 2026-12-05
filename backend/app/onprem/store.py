@@ -49,7 +49,11 @@ CREATE INDEX IF NOT EXISTS version_changes_version ON version_changes (version_i
 MAX_BYTES = 5 * 1024 * 1024
 
 # Where a service lives when its first file is uploaded; change it on the service's page.
-KNOWN_LOCATIONS = {"das": ("us_traditional", "DMZ-4"), "akms": ("us_traditional", "DMZ-4")}
+# A service can span several zones of one site: zone holds them comma-separated ("EZ1,EZ2,EZ3").
+KNOWN_LOCATIONS = {"das": ("us_traditional", "DMZ-4"), "akms": ("us_traditional", "DMZ-4"),
+                   "apigw": ("us_central", "EZ1,EZ2,EZ3"), "heracles": ("us_traditional", "DMZ-1")}
+# Names with no (ABC) suffix that have a short id.
+NAME_SLUGS = {"heracles web authentication": "heracles"}
 
 
 def zones():
@@ -58,16 +62,29 @@ def zones():
     return catalog.ZONES
 
 
+def zone_list(zone):
+    return [z.strip() for z in str(zone or "").split(",") if z.strip()]
+
+
 def location_label(site, zone):
     z = zones().get(site)
-    return f"{z['label']} › {zone}" if z and zone else ""
+    return f"{z['label']} › {' / '.join(zone_list(zone))}" if z and zone_list(zone) else ""
 
 
 def check_location(site, zone):
-    if not site and not zone:
+    if not site and not zone_list(zone):
         return
-    if site not in zones() or zone not in zones()[site]["zones"]:
+    if site not in zones() or not zone_list(zone):
         raise ValueError(f"Unknown on-prem location {site} / {zone}.")
+    for z in zone_list(zone):
+        if z not in zones()[site]["zones"]:
+            raise ValueError(f"Unknown on-prem location {site} / {z}.")
+
+
+def normal_zone(site, zone):
+    """Zones in catalog order, comma-separated."""
+    wanted = set(zone_list(zone))
+    return ",".join(z for z in zones().get(site, {}).get("zones", []) if z in wanted)
 
 
 def database_path():
@@ -106,6 +123,8 @@ def connection():
 
 def slugify(name):
     """DCaaS Attestation Service (DAS) -> das; otherwise a lower-case slug of the name."""
+    if name.strip().lower() in NAME_SLUGS:
+        return NAME_SLUGS[name.strip().lower()]
     m = re.search(r"\(([A-Za-z0-9]{2,12})\)\s*$", name.strip())
     base = m.group(1) if m else name
     return re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-")[:40] or "service"
@@ -201,7 +220,7 @@ def services():
     out = []
     for r in rows:
         content = json.loads(r["content"]) if r["content"] else {}
-        out.append({"slug": r["slug"], "name": r["name"], "site": r["site"], "zone": r["zone"],
+        out.append({"slug": r["slug"], "name": r["name"], "site": r["site"], "zone": r["zone"], "zones": zone_list(r["zone"]),
                     "location": location_label(r["site"], r["zone"]), "version": r["version"], "uploaded_at": r["uploaded_at"],
                     "versions": r["versions"], "environments": sorted((content.get("environments") or {}).keys()),
                     "source_file": content.get("source_file", "")})
@@ -217,7 +236,7 @@ def service(slug):
         versions = [dict(r) for r in db.execute(
             "SELECT id, version, filename, sha256, note, added, removed, changed, uploaded_at FROM versions "
             "WHERE service_id = ? ORDER BY version DESC", (s["id"],))]
-    return {"slug": s["slug"], "name": s["name"], "site": s["site"], "zone": s["zone"],
+    return {"slug": s["slug"], "name": s["name"], "site": s["site"], "zone": s["zone"], "zones": zone_list(s["zone"]),
             "location": location_label(s["site"], s["zone"]), "data": json.loads(current["content"]) if current else {},
             "version": current["version"] if current else 0, "uploaded_at": current["uploaded_at"] if current else None,
             "versions": versions}
@@ -250,7 +269,7 @@ def set_location(slug, site, zone):
     check_location(site, zone)
     with connection() as db:
         return db.execute("UPDATE services SET site = ?, zone = ?, updated_at = ? WHERE slug = ?",
-                          (site, zone, now(), slug)).rowcount > 0
+                          (site, normal_zone(site, zone) if site else "", now(), slug)).rowcount > 0
 
 
 def delete_service(slug):

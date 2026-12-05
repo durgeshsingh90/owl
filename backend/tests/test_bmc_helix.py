@@ -275,7 +275,7 @@ class OnpremServicesTest(ChangePilotTest):
         self.assertIn("- nated_ips[]: 198.51.100.1, 198.51.100.2", values["description_env"])
         made = self.client.post(f"{API}/projects/{pid}/excel", params={"env": "dev"}).json()
         wb = openpyxl.load_workbook(io.BytesIO(self.client.get(f"{API}/excel/{made['id']}/download").content))
-        rows = [[c.value for c in r] for r in wb["On-prem services"].iter_rows(min_row=2)]
+        rows = [[c.value for c in r] for r in wb["Shared services"].iter_rows(min_row=2)]
         self.assertIn(["das", "firewall_targets[]", "192.0.2.14"], rows)
 
 

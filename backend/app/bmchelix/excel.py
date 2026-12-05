@@ -101,7 +101,7 @@ def _default_workbook(values, project, env, work_items):
     assets.append(["Asset ID", "Name", "Owner", "UUID", "TAT"])
     for a in project.get("tech_assets", []):
         assets.append([a["asset_id"], a["name"], a["owner"], a["uuid"], a["tat"]])
-    onprem = wb.create_sheet("On-prem services")
+    onprem = wb.create_sheet("Shared services")
     onprem.append(["Service", "Field", "Value"])
     from app.bmchelix import inventory as _inventory
 

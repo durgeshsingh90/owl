@@ -104,14 +104,17 @@ def env_checks(project, env, settings, changes, use_case, extras=None):
     chosen = {(z["site"], z["zone"]) for z in project.get("zones") or []}
     for slug in project.get("onprem_services") or []:
         svc = located.get(slug)
-        if svc and svc.get("zone"):
-            out.append(check("E-SVC-ZONE", f"{slug} zone ({svc['location']}) is in the project's on-prem zones",
-                             (svc["site"], svc["zone"]) in chosen, "" if (svc["site"], svc["zone"]) in chosen else "Tick it under Scope › On-prem zones"))
+        svc_zones = [(svc["site"], z) for z in svc.get("zones") or []] if svc else []
+        if svc_zones:
+            # A service in several zones (API Gateway: EZ1-EZ3) needs at least one of them in scope.
+            hit = [z for _, z in svc_zones if (svc["site"], z) in chosen]
+            out.append(check("E-SVC-ZONE", f"{slug} zone ({svc['location']}) is in the project's on-prem zones", bool(hit),
+                             ", ".join(hit) if hit else "Tick it under Scope › On-prem zones"))
         values = inventory.onprem_service_values(slug, env)
         if values is None:
-            out.append(check("E-SVC", f"On-prem service {slug} in On-prem Inventory", False, "Not found; upload its JSON"))
+            out.append(check("E-SVC", f"Shared service {slug} in On-prem Inventory", False, "Not found; upload its JSON"))
         else:
-            out.append(check("E-SVC", f"On-prem service {slug} has {catalog.ENV_LABELS[env]} details", bool(values),
+            out.append(check("E-SVC", f"Shared service {slug} has {catalog.ENV_LABELS[env]} details", bool(values),
                              f"{len(values)} values" if values else f"No {catalog.ENV_LABELS[env]} section in its latest JSON", "warn"))
     if use_case and use_case["reaches_onprem"]:
         files = {f["kind"] for f in inventory.onprem_files()}

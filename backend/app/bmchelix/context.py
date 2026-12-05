@@ -22,7 +22,7 @@ PLACEHOLDERS = {
     "justification": "Business justification", "env": "dev / stage / mtf / prod", "env_label": "Dev / Stage / MTF / Prod",
     "env_upper": "DEV / STAGE / MTF / PROD", "account_id": "AWS account ID", "account_name": "AWS account name",
     "region": "AWS region", "vpc_id": "AWS VPC", "azure_subscription": "Azure subscription", "azure_region": "Azure region",
-    "azure_vnet": "Azure VNet", "onprem_services": "On-prem services' details for this environment (from On-prem Inventory)",
+    "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from On-prem Inventory)",
     "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
     "tech_asset_ids": "Tech asset IDs", "tats": "TATs", "asset_owners": "Tech asset owners", "asset_uuids": "Tech asset UUIDs",
     "shared_services": "Shared services", "change_class": "Planned change class", "window_start": "Window start (ISO)",
@@ -60,7 +60,7 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
     for slug in project.get("onprem_services") or []:
         found = _inventory.onprem_service_values(slug, env)
         if found:
-            services.append(f"On-prem service {slug}:\n" + "\n".join(
+            services.append(f"Shared service {slug}:\n" + "\n".join(
                 f"- {path}: {', '.join(v) if isinstance(v, list) else v}" for path, v in found.items()))
     zones = ", ".join(f"{catalog.ZONES[z['site']]['label']} {z['zone']}" for z in project.get("zones", []) if z["site"] in catalog.ZONES)
     assets = project.get("tech_assets", [])
