@@ -15,12 +15,12 @@ def _scalar(value):
 def flatten(value, prefix=""):
     """Yield (path, value-as-text) for every leaf."""
     if isinstance(value, dict):
-        if not value:
+        if not value and prefix:
             yield prefix, "{}"
         for key in value:
             yield from flatten(value[key], f"{prefix}.{key}" if prefix else str(key))
     elif isinstance(value, list):
-        if not value:
+        if not value and prefix:
             yield prefix, "[]"
         elif all(_scalar(v) for v in value):
             for v in value:

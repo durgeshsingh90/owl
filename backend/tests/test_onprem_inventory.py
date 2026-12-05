@@ -53,6 +53,7 @@ class OnpremInventoryTest(unittest.TestCase):
         preview = self.client.post(f"{API}/preview", json=body(SAMPLE)).json()
         self.assertEqual((preview["slug"], preview["status"]), ("eas", "new"))
         self.assertGreater(preview["counts"]["added"], 20)
+        self.assertEqual((preview["counts"]["removed"], preview["counts"]["changed"]), (0, 0))
         saved = self.client.post(f"{API}/upload", json=body(SAMPLE, note="From the TAD")).json()
         self.assertTrue(saved["saved"])
         self.assertEqual(saved["version"], 1)
