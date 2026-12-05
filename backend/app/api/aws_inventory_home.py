@@ -1,0 +1,749 @@
+"""AWS Inventory, the redesigned screens: accounts and sync, best-match search, the changes feed,
+the subnet map and Log in to all.
+
+Everything here reads what the existing scripts wrote (inventory.db, aws_accounts.json, the sync's
+live.json) through app.api.aws_inventory, and changes things only by running those scripts. The way
+accounts are synced does not change. What the app keeps of its own (display names, prod or non-prod,
+which changes were seen, the login script's path and its last result) is in the inventory folder,
+_owl/ui.json, next to the data it describes and out of git.
+"""
+
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api import aws_inventory as inv
+
+router = APIRouter(prefix="/api/aws-inventory")
+
+ENVS = ("dev", "stage", "mtf", "prod")
+# Words in a profile name that say which environment it is; the first list that matches wins.
+ENV_WORDS = (("mtf", {"mtf"}), ("prod", {"prod", "prd", "production", "live"}),
+             ("stage", {"stage", "stg", "staging", "nonp", "nonprod", "preprod", "uat", "test", "tst", "qa", "int"}),
+             ("dev", {"dev", "develop", "development", "sbx", "sandbox", "lab"}))
+PROFILE = re.compile(r"[\w.@+-]{1,128}")
+REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-\d")
+IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d./])")
+
+
+# ---------------------------------------------------------------------------- the app's own state
+
+def ui_path():
+    return inv.folder() / "_owl" / "ui.json"
+
+
+def ui():
+    data = inv.read_json(ui_path(), {}) or {}
+    for key in ("accounts", "seen", "login"):
+        data.setdefault(key, {})
+    return data
+
+
+def save_ui(data):
+    path = ui_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def guess_env(profile):
+    words = set(re.split(r"[-_.\s]+", str(profile or "").lower()))
+    for env, names in ENV_WORDS:
+        if words & names:
+            return env
+    return ""
+
+
+def meta(state, profile):
+    """Display name and environment of a saved profile (set in the app, else read from its name)."""
+    m = state["accounts"].get(profile) or {}
+    env = m.get("env") or guess_env(profile)
+    return {"name": m.get("name") or "", "env": env, "env_set": bool(m.get("env"))}
+
+
+def commands_file():
+    return inv.read_json(inv.scripts_folder() / "aws_commands.json", {}) or {}
+
+
+def regions_of(entry, settings):
+    regions = entry.get("regions") or settings.get("regions") or ["us-east-1"]
+    return regions if isinstance(regions, list) else [r for r in str(regions).split(",") if r]
+
+
+def planned_commands(status, regions, retry, commands):
+    """The list commands the next sync runs for one account, the way aws_inventory.py plans it:
+    a type is skipped when it had no permission (unless flagged for a retry) or was empty last
+    time (until the weekly sweep), and always listed when it is in daily.always_run, had
+    resources, failed, or was never listed. Child types (one call per parent) are left out: their
+    number depends on the parents found. status: {(label, type): (status, count)}."""
+    always = set((commands.get("daily") or {}).get("always_run") or [])
+    retry_all = retry and ("*" in retry)
+    total = full = 0
+    for r in commands.get("resources") or []:
+        if r.get("parent"):
+            continue
+        key = f"{r['service']}/{r['type']}"
+        labels = ["global"] if r.get("scope") == "global" else regions
+        for label in labels:
+            st, count = status.get((label, key), (None, None))
+            if st == "no_permission" and not (retry_all or key in (retry or [])):
+                continue
+            full += 1
+            if key in always or st is None or (count or 0) > 0 or st in ("timeout", "error", "no_permission"):
+                total += 1
+    return total, full
+
+
+# ---------------------------------------------------------------------------- accounts and sync
+
+@router.get("/home")
+def home():
+    """The Accounts & sync screen: every maintained account with its environment, login, last sync,
+    status, list commands, average sync time and unseen changes; the totals; the sync and login runs."""
+    settings, remembered = inv.saved()
+    state = ui()
+    commands = commands_file()
+    ov = inv.overview()
+    ready = ov.get("ready", False)
+    rows = ov["accounts"] if ready else [
+        {"account_id": e.get("account_id"), "profile": p, "alias": None, "regions": regions_of(e, settings),
+         "enabled": e.get("enabled", True), "status": "never synced", "last_sync": None, "average_seconds": e.get("avg_seconds"),
+         "resources": 0, "no_permission": 0, "changes": {}, "retry": e.get("retry_permissions")} for p, e in sorted(remembered.items())]
+    status_by_account, latest_run, seen_new = {}, {}, {}
+    if ready:
+        db = inv.open_db()
+        with closing(db):
+            for r in db.execute("SELECT account_id, region, type, status, count FROM type_status"):
+                status_by_account.setdefault(r["account_id"], {})[(r["region"], r["type"])] = (r["status"], r["count"])
+            seen_new = new_counts(db, state)
+    sync = inv.sync_status()
+    live = sync["status"] if sync["running"] else {}
+    current = {(c.get("profile") if isinstance(c, dict) else c): c for c in live.get("current") or []}
+    login = login_status()
+    out = []
+    for row in rows:
+        profile = row["profile"]
+        entry = remembered.get(profile) or {}
+        m = meta(state, profile)
+        listed, full = planned_commands(status_by_account.get(row["account_id"], {}),
+                                        regions_of(entry, settings) if entry else row.get("regions") or [],
+                                        row.get("retry"), commands)
+        c = current.get(profile)
+        syncing = None
+        if c is not None:
+            c = c if isinstance(c, dict) else {}
+            syncing = {"done": c.get("done"), "total": c.get("total"), "seconds": c.get("seconds")}
+        lg = (login.get("profiles") or {}).get(profile)
+        needs_login = row["status"] not in ("ok", "never synced") and not (lg and lg.get("status") == "ok"
+                                                                         and (lg.get("at") or "") > (row.get("last_sync") or ""))
+        out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
+                    "syncing": syncing, "login": lg, "needs_login": needs_login,
+                    "prod": m["env"] == "prod"})
+    enabled = [r for r in out if r["enabled"]]
+    known = [r["average_seconds"] for r in enabled if r.get("average_seconds")]
+    runs = []
+    if ready:
+        db = inv.open_db()
+        with closing(db):
+            runs = [dict(r) for r in db.execute(
+                "SELECT run, finished, seconds, stopped, accounts FROM runs WHERE seconds IS NOT NULL ORDER BY run DESC LIMIT 5")]
+    full_runs = [r["seconds"] for r in runs if not r["stopped"]]
+    return {
+        "ready": ready, "folder": str(inv.folder()), "message": None if ready else ov.get("message"),
+        "accounts": out,
+        "totals": {
+            "accounts": len(out), "enabled": len(enabled), "prod": sum(1 for r in out if r["prod"]),
+            "nonprod": sum(1 for r in out if not r["prod"]),
+            "commands": sum(r["commands"] for r in enabled),
+            "seconds_each_summed": sum(known) if known else None, "accounts_timed": len(known),
+            "seconds_recent_runs": sum(full_runs) / len(full_runs) if full_runs else None,
+            "new": sum(r["new"] for r in out), "new_accounts": sum(1 for r in out if r["new"]),
+            "needs_login": [r["profile"] for r in enabled if r["needs_login"]],
+        },
+        "last_run": ov.get("last_run") if ready else None,
+        "sync": {"running": sync["running"], "phase": live.get("phase"), "accounts": live.get("accounts"),
+                 "eta": live.get("eta"), "list": live.get("list")},
+        "login": {"running": login.get("running", False), "configured": bool(state["login"].get("script")),
+                  "script": state["login"].get("script", ""), "state": login.get("state"), "finished": login.get("finished")},
+    }
+
+
+class NewAccount(BaseModel):
+    profile: str = Field(min_length=1, max_length=128)
+    name: str = Field("", max_length=80)
+    env: str = ""
+    regions: list[str] = []
+
+
+def check_meta(name, env):
+    if env and env not in ENVS:
+        raise HTTPException(400, "Environment is dev, stage, mtf or prod.")
+    if name and not re.fullmatch(r"[\w .@+()/-]{1,80}", name):
+        raise HTTPException(400, "A display name is letters, digits, spaces and - _ . @ + ( ) /.")
+
+
+@router.post("/accounts")
+def add_account(body: NewAccount):
+    """aws_inventory.py add: saves the profile; its check reads the account number from AWS."""
+    if not PROFILE.fullmatch(body.profile):
+        raise HTTPException(400, "A profile name is letters, digits and - _ . @ +.")
+    check_meta(body.name, body.env)
+    regions = [r.strip() for r in body.regions if r.strip()]
+    if any(r != "all" and not REGION.fullmatch(r) for r in regions):
+        raise HTTPException(400, "Regions look like us-east-1, or all.")
+    if inv.sync_status()["running"]:
+        raise HTTPException(409, "A sync is running; it saves the account list when it ends. Add the account after it.")
+    said = inv.script("aws_inventory.py", "add", body.profile, *(["--regions", *regions] if regions else []), timeout=180).stdout
+    state = ui()
+    state["accounts"][body.profile] = {k: v for k, v in (("name", body.name.strip()), ("env", body.env)) if v}
+    save_ui(state)
+    _, remembered = inv.saved()
+    entry = remembered.get(body.profile) or {}
+    line = next((l for l in said.splitlines() if l.startswith(body.profile)), said.strip().splitlines()[0] if said.strip() else "")
+    return {"ok": True, "profile": body.profile, "account_id": entry.get("account_id"),
+            "warning": line.split("WARNING", 1)[1].strip() if "WARNING" in line else None}
+
+
+class Meta(BaseModel):
+    name: str = Field("", max_length=80)
+    env: str = ""
+
+
+@router.put("/accounts/{name}/meta")
+def set_meta(name: str, body: Meta):
+    profile, _ = inv.saved_profile(name)
+    check_meta(body.name, body.env)
+    state = ui()
+    state["accounts"][profile] = {k: v for k, v in (("name", body.name.strip()), ("env", body.env)) if v}
+    save_ui(state)
+    return {"ok": True, "profile": profile, **meta(state, profile)}
+
+
+@router.delete("/accounts/{name}")
+def remove_account(name: str, confirm: str = ""):
+    """aws_inventory.py remove: forgets the profile. Its data stays in the inventory until it is cleaned up."""
+    profile, _ = inv.saved_profile(name)
+    if confirm != profile:
+        raise HTTPException(400, f"Type the profile name ({profile}) to remove it.")
+    inv.run_script("remove", profile)
+    state = ui()
+    state["accounts"].pop(profile, None)
+    save_ui(state)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------- log in to all
+
+def login_status_path():
+    return inv.folder() / "_owl" / "login.json"
+
+
+def login_status():
+    status = inv.read_json(login_status_path(), {}) or {}
+    pid = status.get("pid")
+    status["running"] = status.get("state") == "running" and inv.alive(pid)
+    if status.get("state") == "running" and not status["running"]:
+        status["state"] = "ended"
+    return status
+
+
+class LoginSettings(BaseModel):
+    script: str = Field(max_length=1000)
+    function: str = Field("", max_length=80)
+
+
+@router.get("/login")
+def get_login():
+    state = ui()
+    return {**login_status(), "settings": {"script": state["login"].get("script", ""), "function": state["login"].get("function", "")}}
+
+
+@router.put("/login/settings")
+def put_login_settings(body: LoginSettings):
+    path = body.script.strip()
+    if path:
+        p = Path(os.path.expanduser(path))
+        if p.suffix != ".py" or not p.is_file():
+            raise HTTPException(400, f"{path} is not a Python file on this computer.")
+        path = str(p.resolve())
+    if body.function and not re.fullmatch(r"[A-Za-z_]\w*", body.function):
+        raise HTTPException(400, "A function name is letters, digits and _.")
+    state = ui()
+    state["login"] = {"script": path, "function": body.function}
+    save_ui(state)
+    return get_login()
+
+
+class LoginRun(BaseModel):
+    profiles: list[str] = []  # empty: every account that is not left out
+
+
+@router.post("/login")
+def start_login(body: LoginRun):
+    """Runs scripts/aws_login_all.py, which logs in to each account with the user's aws_login.py, one
+    after another, and closes the browser tabs those logins opened only after the last one."""
+    state = ui()
+    script = state["login"].get("script")
+    if not script or not Path(script).is_file():
+        raise HTTPException(400, "Set the path of your aws_login.py first (Log in settings).")
+    if login_status().get("running"):
+        raise HTTPException(409, "Log in to all is already running.")
+    _, remembered = inv.saved()
+    unknown = [p for p in body.profiles if p not in remembered]
+    if unknown:
+        raise HTTPException(400, f"Not saved profiles: {', '.join(unknown)}")
+    profiles = body.profiles or [p for p, e in sorted(remembered.items()) if e.get("enabled", True)]
+    if not profiles:
+        raise HTTPException(400, "No accounts to log in to.")
+    out = login_status_path()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-u", str(inv.CODE / "aws_login_all.py"), "--script", script, "--status", str(out)]
+    if state["login"].get("function"):
+        command += ["--function", state["login"]["function"]]
+    command += ["--", *profiles]
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
+    log = open(out.with_name("login.log"), "w", encoding="utf-8")
+    try:
+        process = subprocess.Popen(command, cwd=str(Path(script).parent), stdin=subprocess.DEVNULL, stdout=log,
+                                   stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **options)
+    except OSError as e:
+        raise HTTPException(500, f"Could not start the login: {e}")
+    finally:
+        log.close()
+    first = {"state": "running", "pid": process.pid, "started": inv.now_iso(),
+             "profiles": {p: {"status": "waiting"} for p in profiles}}
+    if not out.exists() or (inv.read_json(out, {}) or {}).get("pid") != process.pid:
+        tmp = out.with_name("login.json.tmp")
+        tmp.write_text(json.dumps(first), encoding="utf-8")
+        os.replace(tmp, out)
+    return {"ok": True, "pid": process.pid, "profiles": profiles}
+
+
+# ---------------------------------------------------------------------------- changes feed
+
+def latest_runs(db):
+    """{account: [runs with changes, newest first]}."""
+    out = {}
+    for r in db.execute("SELECT account_id, run FROM changes GROUP BY account_id, run ORDER BY run DESC"):
+        out.setdefault(r["account_id"], []).append(r["run"])
+    return out
+
+
+def seen_runs(db, state):
+    """The last run seen per account. The first time, the newest run of each account counts as not seen
+    yet (so the latest sync's changes show as new) and everything before it as seen."""
+    if state.get("seen_started"):
+        return state["seen"]
+    for account, runs in latest_runs(db).items():
+        state["seen"][account] = runs[1] if len(runs) > 1 else ""
+    state["seen_started"] = inv.now_iso()
+    try:
+        save_ui(state)
+    except OSError:
+        pass
+    return state["seen"]
+
+
+def new_counts(db, state):
+    seen = seen_runs(db, state)
+    out = {}
+    for r in db.execute("SELECT account_id, run, COUNT(*) n FROM changes GROUP BY account_id, run"):
+        if r["run"] > (seen.get(r["account_id"]) or ""):
+            out[r["account_id"]] = out.get(r["account_id"], 0) + r["n"]
+    return out
+
+
+@router.get("/changes/feed")
+def changes_feed(account: str = "", only_new: bool = False, days: int = Query(30, ge=1, le=3650),
+                 runs: int = Query(20, ge=1, le=200), per_run: int = Query(200, ge=1, le=2000)):
+    """Changes grouped by sync and account, newest first, each group marked new until seen; and
+    every maintained account with how many changes it has not been seen yet."""
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    settings, remembered = inv.saved()
+    state = ui()
+    since = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - days * 86400))
+    with closing(db):
+        seen = seen_runs(db, state)
+        counts = new_counts(db, state)
+        dbaccounts = {r["account_id"]: dict(r) for r in db.execute("SELECT account_id, profile, last_sync FROM accounts")}
+        summaries = {r["run"]: r for r in db.execute("SELECT run, finished, seconds, stopped, summary FROM runs")}
+        where, params = ["c.run >= ?"], [since]
+        if account:
+            where.append("c.account_id = ?")
+            params.append(account)
+        groups = [dict(r) for r in db.execute(
+            "SELECT c.run, c.account_id, SUM(c.action = 'added') AS added, SUM(c.action = 'removed') AS removed, "
+            "SUM(c.action = 'modified') AS modified, COUNT(*) AS n FROM changes c WHERE " + " AND ".join(where) +
+            " GROUP BY c.run, c.account_id ORDER BY c.run DESC, c.account_id", params)]
+        if only_new:
+            groups = [g for g in groups if g["run"] > (seen.get(g["account_id"]) or "")]
+        groups = groups[:runs]
+        for g in groups:
+            g["new"] = g["run"] > (seen.get(g["account_id"]) or "")
+            acct = dbaccounts.get(g["account_id"]) or {}
+            g["profile"] = acct.get("profile")
+            s = summaries.get(g["run"])
+            g["finished"] = s["finished"] if s else None
+            per = {}
+            if s and s["summary"]:
+                try:
+                    per = (json.loads(s["summary"]).get("accounts") or {}).get(g["profile"] or "", {}) or {}
+                except ValueError:
+                    per = {}
+            g["seconds"] = per.get("seconds") or (s["seconds"] if s else None)
+            g["items"] = [dict(r) for r in db.execute(
+                "SELECT c.region, c.type, c.resource_id, c.action, r.id AS pk, r.name FROM changes c "
+                "LEFT JOIN resources r ON r.account_id = c.account_id AND r.region = c.region AND r.type = c.type "
+                "AND r.resource_id = c.resource_id WHERE c.run = ? AND c.account_id = ? "
+                "ORDER BY CASE c.action WHEN 'added' THEN 0 WHEN 'modified' THEN 1 ELSE 2 END, c.type, c.resource_id LIMIT ?",
+                (g["run"], g["account_id"], per_run))]
+    accounts, listed = [], set()
+    for profile, entry in sorted(remembered.items()):
+        aid = entry.get("account_id")
+        listed.add(aid)
+        accounts.append({"profile": profile, "account_id": aid, **meta(state, profile), "enabled": entry.get("enabled", True),
+                         "last_sync": (dbaccounts.get(aid) or {}).get("last_sync"), "new": counts.get(aid, 0)})
+    for aid, row in dbaccounts.items():
+        if aid not in listed:
+            accounts.append({"profile": row["profile"], "account_id": aid, **meta(state, row["profile"]), "enabled": False,
+                             "last_sync": row["last_sync"], "new": counts.get(aid, 0)})
+    with closing(inv.open_db()) as db2:
+        last = db2.execute("SELECT run, finished, seconds, stopped FROM runs ORDER BY run DESC LIMIT 1").fetchone()
+    return {"ready": True, "accounts": accounts, "groups": groups, "new": sum(counts.values()),
+            "last_run": dict(last) if last else None,
+            "account": account, "only_new": only_new, "days": days}
+
+
+class Seen(BaseModel):
+    account: str = ""  # empty: every account
+
+
+@router.post("/changes/seen")
+def mark_seen(body: Seen):
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    state = ui()
+    with closing(db):
+        seen_runs(db, state)
+        for account, runs in latest_runs(db).items():
+            if not body.account or body.account == account:
+                state["seen"][account] = runs[0]
+        save_ui(state)
+        return {"ok": True, "new": sum(new_counts(db, state).values())}
+
+
+# ---------------------------------------------------------------------------- search: best match
+
+KINDS = (("ec2/network_interfaces", "Network interfaces"), ("ec2/instances", "Instances"), ("ec2/security_groups", "Security groups"),
+         ("ec2/subnets", "Subnets"), ("route53/", "DNS records"), ("elbv2/", "Load balancers"), ("elb/", "Load balancers"),
+         ("ec2/vpc_endpoints", "VPC endpoints"), ("ec2/vpcs", "VPCs"), ("iam/", "IAM"))
+TYPE_WEIGHT = {"ec2/network_interfaces": 12, "ec2/instances": 11, "elbv2/load_balancers": 9, "ec2/vpc_endpoints": 8,
+               "route53/hosted_zones": 6, "ec2/subnets": 5, "ec2/vpcs": 4, "ec2/security_groups": 3}
+
+
+def kind_of(type_):
+    return next((label for prefix, label in KINDS if type_ == prefix or (prefix.endswith("/") and type_.startswith(prefix))), "Other")
+
+
+def as_ip(text):
+    try:
+        return ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+
+
+def env_of_account(state, profile):
+    return meta(state, profile)["env"] if profile else ""
+
+
+@router.get("/search/best")
+def search_best(q: str = Query("", max_length=500), account: str = "", scope: str = "", limit: int = Query(100, ge=1, le=500)):
+    """Search with a best match on top. Every word must match, as in /search; an exact value (an IP,
+    an id, a name) ranks first, then the resource kinds people look for most. An IP also finds the
+    subnets and the security-group or network-ACL rules whose CIDR holds it."""
+    q = q.strip()
+    if not q:
+        return {"ready": True, "query": q, "hits": [], "kinds": [], "best": None}
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    state = ui()
+    module = inv.aws_db()
+    ip = as_ip(q) if " " not in q else None
+    lowered = q.lower()
+    with closing(db):
+        raw = module.search(db, q, account or None, None, None, 300)
+        hits = {}
+        for p, a, reg, t, name, rid, where, pk in raw:
+            values = [w.split(" = ", 1)[1].strip().lower() if " = " in w else "" for w in where]
+            exact_id = lowered in (str(rid).lower(), str(name or "").lower())
+            exact_value = lowered in values
+            why = ("Exact IP" if ip else "Exact ID") if exact_id and str(rid).lower() == lowered else \
+                  "Exact name" if exact_id else ("Exact IP" if ip else "Exact value") if exact_value else "Contains"
+            score = (100 if exact_id else 80 if exact_value else 20) + TYPE_WEIGHT.get(t, 0)
+            hits[pk] = {"id": pk, "profile": p, "account_id": a, "region": reg, "type": t, "name": name, "resource_id": rid,
+                        "where": where, "why": why, "score": score}
+        if ip and ip.version == 4:
+            for r in db.execute("SELECT a.profile, r.account_id, r.region, r.type, r.name, r.resource_id, r.id, r.data "
+                                "FROM resources r LEFT JOIN accounts a ON a.account_id = r.account_id WHERE r.type IN "
+                                "('ec2/subnets', 'ec2/vpcs')" + (" AND (a.profile = ? OR r.account_id = ?)" if account else ""),
+                                (account, account) if account else ()):
+                data = json.loads(r["data"])
+                cidrs = [data.get("CidrBlock")] + [c.get("CidrBlock") for c in data.get("CidrBlockAssociationSet") or []]
+                net = next((c for c in cidrs if c and ip in ipaddress.ip_network(c, strict=False)), None)
+                if net and r["id"] not in hits:
+                    hits[r["id"]] = {"id": r["id"], "profile": r["profile"], "account_id": r["account_id"], "region": r["region"],
+                                     "type": r["type"], "name": r["name"], "resource_id": r["resource_id"],
+                                     "where": [f"CidrBlock = {net}"], "why": "IP in CIDR",
+                                     "score": 40 + (5 if r["type"] == "ec2/subnets" else 0)}
+            for r in db.execute("SELECT DISTINCT n.resource, n.direction, n.peer, n.ports, a.profile, x.account_id, x.region, x.type, "
+                                "x.name, x.resource_id FROM network_rules n JOIN resources x ON x.id = n.resource "
+                                "LEFT JOIN accounts a ON a.account_id = x.account_id WHERE n.peer_type = 'cidr'"
+                                + (" AND (a.profile = ? OR x.account_id = ?)" if account else ""), (account, account) if account else ()):
+                try:
+                    net = ipaddress.ip_network(r["peer"], strict=False)
+                except ValueError:
+                    continue
+                if ip in net and net.prefixlen == 32 and r["resource"] in hits and hits[r["resource"]]["why"] == "Contains":
+                    hits[r["resource"]].update(why="Exact IP", score=70)
+                if ip in net and net.prefixlen > 0 and r["resource"] not in hits:
+                    hits[r["resource"]] = {"id": r["resource"], "profile": r["profile"], "account_id": r["account_id"],
+                                           "region": r["region"], "type": r["type"], "name": r["name"], "resource_id": r["resource_id"],
+                                           "where": [f"{r['direction']} rule {r['ports'] or 'all'} = {r['peer']}"],
+                                           "why": "Exact IP" if net.prefixlen == 32 else "IP in CIDR",
+                                           "score": (70 if net.prefixlen == 32 else 30) + min(net.prefixlen, 32) / 4}
+        rows = list(hits.values())
+        for h in rows:
+            h["kind"] = kind_of(h["type"])
+            h["env"] = env_of_account(state, h["profile"])
+        if scope in ("prod", "nonprod"):
+            rows = [h for h in rows if (h["env"] == "prod") == (scope == "prod")]
+        rows.sort(key=lambda h: -h["score"])
+        kinds = {}
+        for h in rows:
+            kinds[h["kind"]] = kinds.get(h["kind"], 0) + 1
+        best = best_details(db, rows[0], q, ip, state) if rows else None
+    return {"ready": True, "query": q, "is_ip": bool(ip), "hits": rows[:limit], "total": len(rows),
+            "kinds": sorted(kinds.items(), key=lambda kv: -kv[1]), "best": best}
+
+
+def named(db, account_id, type_, rid):
+    if not rid:
+        return None
+    r = db.execute("SELECT id, name, data FROM resources WHERE account_id = ? AND type = ? AND resource_id = ? LIMIT 1",
+                   (account_id, type_, rid)).fetchone()
+    if not r:
+        return {"id": None, "resource_id": rid, "name": None, "cidr": None}
+    data = json.loads(r["data"])
+    return {"id": r["id"], "resource_id": rid, "name": r["name"], "cidr": data.get("CidrBlock"),
+            "az": data.get("AvailabilityZone")}
+
+
+def best_details(db, hit, q, ip, state):
+    """The best hit with what it sits in (subnet, VPC), what it is attached to and what points at it."""
+    r = db.execute("SELECT data, vpc_id FROM resources WHERE id = ?", (hit["id"],)).fetchone()
+    data = json.loads(r["data"]) if r else {}
+    attach = data.get("Attachment") or {}
+    attached = attach.get("InstanceId") or data.get("Description") or None
+    instance = named(db, hit["account_id"], "ec2/instances", attach.get("InstanceId")) if attach.get("InstanceId") else None
+    if instance and instance.get("name"):
+        attached = f"{instance['name']} ({attach['InstanceId']})"
+        if not hit.get("name"):
+            hit = {**hit, "name": instance["name"]}
+    subnet = named(db, hit["account_id"], "ec2/subnets", data.get("SubnetId"))
+    vpc = named(db, hit["account_id"], "ec2/vpcs", data.get("VpcId") or (r["vpc_id"] if r else None))
+    if not subnet and ip and ip.version == 4:
+        for s in db.execute("SELECT id, resource_id, name, data FROM resources WHERE account_id = ? AND type = 'ec2/subnets'",
+                            (hit["account_id"],)):
+            d = json.loads(s["data"])
+            if d.get("CidrBlock") and ip in ipaddress.ip_network(d["CidrBlock"], strict=False):
+                subnet = {"id": s["id"], "resource_id": s["resource_id"], "name": s["name"], "cidr": d["CidrBlock"],
+                          "az": d.get("AvailabilityZone")}
+                vpc = vpc or named(db, hit["account_id"], "ec2/vpcs", d.get("VpcId"))
+                break
+    rules = dns = 0
+    if ip:
+        rules = db.execute("SELECT COUNT(*) FROM network_rules WHERE peer IN (?, ?)", (q, f"{q}/32")).fetchone()[0]
+        dns = db.execute("SELECT COUNT(*) FROM dns_records WHERE record_values LIKE ? OR lookup_addresses LIKE ?",
+                         (f'%"{q}"%', f'%"{q}"%')).fetchone()[0]
+    ips = [x.get("PrivateIpAddress") for x in data.get("PrivateIpAddresses") or [] if x.get("PrivateIpAddress")] or \
+          [v for v in [data.get("PrivateIpAddress")] if v]
+    return {**hit, "subnet": subnet, "vpc": vpc, "attached": attached, "private_ips": ips,
+            "references": {"rules": rules, "dns": dns}}
+
+
+# ---------------------------------------------------------------------------- subnets and IPs
+
+CATEGORY = (("network_load_balancer", "lb"), ("gateway_load_balancer", "lb"), ("vpc_endpoint", "endpoint"),
+            ("gateway_load_balancer_endpoint", "endpoint"), ("nat_gateway", "nat"), ("lambda", "compute"),
+            ("transit_gateway", "tgw"))
+DESCRIPTIONS = ((r"^ELB (app|net|gwy)/([^/]+)/", "lb"), (r"^ELB ([^ ]+)$", "lb"), (r"AWS Lambda VPC ENI", "compute"),
+                (r"Amazon EKS", "compute"), (r"RDSNetworkInterface", "data"), (r"ElastiCache", "data"),
+                (r"VPC Endpoint Interface", "endpoint"), (r"Interface for NAT Gateway", "nat"),
+                (r"Transit Gateway Attachment", "tgw"), (r"Route 53 Resolver", "endpoint"), (r"EFS mount target", "data"))
+
+
+TIDY = ((r"VPC Endpoint Interface (vpce-\w+)", "{0}"), (r"Interface for NAT Gateway (nat-\w+)", "NAT {0}"),
+        (r"^RDSNetworkInterface$", "RDS"), (r"AWS Lambda VPC ENI-(.+)", "Lambda {0}"),
+        (r"Network Interface for Transit Gateway Attachment (tgw-attach-\w+)", "{0}"))
+
+
+def eni_owner(eni, instances):
+    """(label, category) for a network interface: the instance's name, the load balancer, the endpoint…"""
+    attach = eni.get("Attachment") or {}
+    if attach.get("InstanceId"):
+        return instances.get(attach["InstanceId"]) or attach["InstanceId"], "ec2"
+    desc = eni.get("Description") or ""
+    category = next((c for key, c in CATEGORY if eni.get("InterfaceType") == key), None)
+    for pattern, c in DESCRIPTIONS:
+        m = re.search(pattern, desc)
+        if m:
+            category = category or c
+            if c == "lb" and m.lastindex:
+                desc = m.group(m.lastindex)
+            break
+    tags = {t.get("Key"): t.get("Value") for t in eni.get("TagSet") or []}
+    for pattern, short in TIDY:
+        m = re.search(pattern, desc)
+        if m:
+            desc = short.format(*m.groups())
+            break
+    label = tags.get("Name") or desc or eni.get("RequesterId") or eni.get("NetworkInterfaceId")
+    return label[:80], category or "ec2"
+
+
+def usable(cidr):
+    net = ipaddress.ip_network(cidr, strict=False)
+    return max(0, net.num_addresses - 5) if net.version == 4 else net.num_addresses
+
+
+@router.get("/subnets")
+def subnets(account: str = "", vpc: str = ""):
+    """The subnets of one VPC, each with every IP the inventory knows in it (from the network interfaces,
+    which every resource in a VPC has) and what owns it. Reads the database only."""
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    state = ui()
+    with closing(db):
+        accounts = [dict(r) for r in db.execute(
+            "SELECT a.account_id, a.profile, COUNT(r.id) AS subnets FROM accounts a JOIN resources r ON r.account_id = a.account_id "
+            "AND r.type = 'ec2/subnets' GROUP BY a.account_id ORDER BY a.profile")]
+        for a in accounts:
+            a.update(meta(state, a["profile"]))
+        if not accounts:
+            return {"ready": True, "accounts": [], "vpcs": [], "subnets": [], "account": None, "vpc": None}
+        chosen = next((a for a in accounts if account in (a["account_id"], a["profile"])), accounts[0])
+        aid = chosen["account_id"]
+        vpcs = []
+        for r in db.execute("SELECT resource_id, name, region, data FROM resources WHERE account_id = ? AND type = 'ec2/vpcs' "
+                            "ORDER BY name, resource_id", (aid,)):
+            d = json.loads(r["data"])
+            vpcs.append({"id": r["resource_id"], "name": r["name"], "region": r["region"], "cidr": d.get("CidrBlock"),
+                         "cidrs": [c.get("CidrBlock") for c in d.get("CidrBlockAssociationSet") or [] if c.get("CidrBlock")]})
+        subnet_rows = [(r["resource_id"], r["name"], r["region"], json.loads(r["data"])) for r in db.execute(
+            "SELECT resource_id, name, region, data FROM resources WHERE account_id = ? AND type = 'ec2/subnets'", (aid,))]
+        vpc_ids = [v["id"] for v in vpcs] or sorted({d.get("VpcId") for _, _, _, d in subnet_rows if d.get("VpcId")})
+        counts = {}
+        for _, _, _, d in subnet_rows:
+            counts[d.get("VpcId")] = counts.get(d.get("VpcId"), 0) + 1
+        chosen_vpc = vpc if vpc in vpc_ids else max(vpc_ids, key=lambda v: counts.get(v, 0)) if vpc_ids else None
+        for v in vpcs:
+            v["subnets"] = counts.get(v["id"], 0)
+        instances = {}
+        for r in db.execute("SELECT resource_id, name FROM resources WHERE account_id = ? AND type = 'ec2/instances'", (aid,)):
+            instances[r["resource_id"]] = r["name"] or r["resource_id"]
+        enis = [(r["id"], json.loads(r["data"])) for r in db.execute(
+            "SELECT id, data FROM resources WHERE account_id = ? AND type = 'ec2/network_interfaces'", (aid,))]
+    by_subnet = {}
+    for pk, eni in enis:
+        if chosen_vpc and eni.get("VpcId") not in (None, chosen_vpc):
+            continue
+        label, category = eni_owner(eni, instances)
+        addresses = [x.get("PrivateIpAddress") for x in eni.get("PrivateIpAddresses") or [] if x.get("PrivateIpAddress")]
+        if not addresses and eni.get("PrivateIpAddress"):
+            addresses = [eni["PrivateIpAddress"]]
+        for address in addresses:
+            by_subnet.setdefault(eni.get("SubnetId"), []).append(
+                {"ip": address, "what": label, "category": category, "id": pk, "eni": eni.get("NetworkInterfaceId")})
+    out = []
+    for rid, name, region, d in subnet_rows:
+        if chosen_vpc and d.get("VpcId") != chosen_vpc:
+            continue
+        cidr = d.get("CidrBlock") or ""
+        ips = sorted(by_subnet.get(rid, []), key=lambda x: ipaddress.ip_address(x["ip"]))
+        tags = {t.get("Key"): t.get("Value") for t in d.get("Tags") or []}
+        kind = "public" if d.get("MapPublicIpOnLaunch") else "transit gateway" if re.search(r"tgw|transit", (name or "").lower()) else "private"
+        total = usable(cidr) if cidr else 0
+        free = d.get("AvailableIpAddressCount")
+        out.append({"id": rid, "name": name or tags.get("Name") or rid, "region": region, "cidr": cidr, "az": d.get("AvailabilityZone"),
+                    "kind": kind, "usable": total, "used": (total - free) if isinstance(free, int) else len(ips),
+                    "known": len(ips), "ips": ips})
+    out.sort(key=lambda s: ipaddress.ip_network(s["cidr"], strict=False) if s["cidr"] else ipaddress.ip_network("0.0.0.0/32"))
+    return {"ready": True, "accounts": accounts, "account": chosen, "vpcs": vpcs, "vpc": chosen_vpc, "subnets": out,
+            "ips": sum(s["known"] for s in out)}
+
+
+@router.get("/subnets/lookup")
+def subnet_lookup(ip: str = Query(..., max_length=64)):
+    """Which subnet (in which account and VPC) an IP falls into, and what uses it, if anything."""
+    address = as_ip(ip)
+    if address is None or address.version != 4:
+        raise HTTPException(400, "Type an IPv4 address, e.g. 10.20.15.88.")
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    state = ui()
+    matches = []
+    with closing(db):
+        profiles = {r["account_id"]: r["profile"] for r in db.execute("SELECT account_id, profile FROM accounts")}
+        for r in db.execute("SELECT account_id, resource_id, name, region, data FROM resources WHERE type = 'ec2/subnets'"):
+            d = json.loads(r["data"])
+            if d.get("CidrBlock") and address in ipaddress.ip_network(d["CidrBlock"], strict=False):
+                matches.append({"account_id": r["account_id"], "profile": profiles.get(r["account_id"]),
+                                "env": meta(state, profiles.get(r["account_id"]))["env"], "subnet": r["resource_id"],
+                                "name": r["name"], "cidr": d["CidrBlock"], "az": d.get("AvailabilityZone"), "vpc": d.get("VpcId"),
+                                "region": r["region"], "used_by": []})
+        for m in matches:
+            instances = {r["resource_id"]: r["name"] or r["resource_id"] for r in db.execute(
+                "SELECT resource_id, name FROM resources WHERE account_id = ? AND type = 'ec2/instances'", (m["account_id"],))}
+            for r in db.execute("SELECT id, data FROM resources WHERE account_id = ? AND type = 'ec2/network_interfaces' "
+                                "AND data LIKE ?", (m["account_id"], f'%"{ip.strip()}"%')):
+                eni = json.loads(r["data"])
+                if eni.get("SubnetId") == m["subnet"]:
+                    label, category = eni_owner(eni, instances)
+                    m["used_by"].append({"what": label, "category": category, "id": r["id"]})
+    return {"ready": True, "ip": str(address), "matches": matches}
+
+
+# ---------------------------------------------------------------------------- compare: counts by type
+
+@router.get("/counts")
+def type_counts(accounts: str = Query(..., max_length=500)):
+    """Resources per type in the given accounts (profiles or numbers, comma-separated), for prod vs non-prod."""
+    names = [a for a in accounts.split(",") if a]
+    db = inv.open_db()
+    if db is None:
+        return inv.not_ready()
+    with closing(db):
+        out = {}
+        for name in names[:10]:
+            row = db.execute("SELECT account_id FROM accounts WHERE profile = ? OR account_id = ?", (name, name)).fetchone()
+            if row is None:
+                raise HTTPException(404, f"{name} is not in the inventory.")
+            out[name] = {r["type"]: r["n"] for r in db.execute(
+                "SELECT type, COUNT(*) n FROM resources WHERE account_id = ? GROUP BY type", (row["account_id"],))}
+    return {"ready": True, "counts": out}

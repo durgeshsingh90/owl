@@ -4,32 +4,30 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>AWS Inventory</title>
   <link rel="icon" href="../bitbucket/assets/owl.png">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="../bitbucket/theme.js?v=20260914-current-mode"></script>
 </head>
 <body>
 <div class="shell">
   <nav class="rail" aria-label="AWS Inventory">
     <a class="brand" href="../home/" aria-label="OWL home"><img src="../bitbucket/assets/owl.png" alt=""><span class="brand-app">AWS Inventory</span></a>
-    <p class="rail-group">Run</p>
-    <a href="#/" data-nav="overview">Overview</a>
-    <a href="#/sync" data-nav="sync">Sync</a>
-    <a href="#/accounts" data-nav="accounts">Accounts &amp; permissions</a>
-    <p class="rail-group">Explore</p>
-    <a href="#/search" data-nav="search">Search</a>
-    <a href="#/changes" data-nav="changes">Changes</a>
-    <p class="rail-group">Analyse</p>
-    <a href="#/compare" data-nav="compare">Compare accounts</a>
-    <a href="#/projects" data-nav="projects">Projects</a>
-    <a href="#/settings" data-nav="settings">Settings</a>
+    <a href="#/" data-nav="home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M3 10h18"></path></svg><span>Accounts &amp; sync</span></a>
+    <a href="#/search" data-nav="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>Search</span></a>
+    <a href="#/changes" data-nav="changes"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 8v5l3 2"></path><circle cx="12" cy="12" r="9"></circle></svg><span>Changes</span><b id="rail-new" class="rail-badge" hidden></b></a>
+    <a href="#/compare" data-nav="compare"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 4v16M16 4v16M4 8h4M16 16h4"></path></svg><span>Prod vs non-prod</span></a>
+    <a href="#/subnets" data-nav="subnets"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg><span>Subnets &amp; IPs</span></a>
+    <p class="rail-group">More</p>
+    <a href="#/accounts" data-nav="accounts-list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"></path></svg><span>Permissions</span></a>
+    <a href="#/projects" data-nav="projects"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg><span>Projects</span></a>
+    <a href="#/settings" data-nav="settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg><span>Settings</span></a>
     <div class="rail-foot">
-      <span id="rail-database"></span>
+      <span id="rail-last"></span>
       <button id="theme-toggle" type="button" aria-label="Switch color theme"><span>◐</span> Theme</button>
     </div>
   </nav>
   <main id="view" class="view" tabindex="-1" aria-live="polite"></main>
 </div>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 <script src="/home/app-open.js?v=1" data-app="inventory"></script>
 </body>
 </html>

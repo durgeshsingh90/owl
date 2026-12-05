@@ -146,6 +146,7 @@ async def validation_error(request, error):
 
 
 from app.api.aws_inventory import router as aws_inventory_router
+from app.api.aws_inventory_home import router as aws_inventory_home_router
 from app.api.bmc_helix import router as bmc_helix_router
 from app.api.onprem_inventory import router as onprem_inventory_router
 from app.api.bookmarks import router as bookmarks_router
@@ -158,6 +159,7 @@ from app.api.tracker import router as tracker_router
 from app.api.workspace import router as workspace_router
 
 app.include_router(aws_inventory_router)
+app.include_router(aws_inventory_home_router)
 app.include_router(bmc_helix_router)
 app.include_router(onprem_inventory_router)
 app.include_router(bookmarks_router)

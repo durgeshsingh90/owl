@@ -1,7 +1,8 @@
 # AWS Inventory: UI redesign (development notes)
 
 Design canvas: https://claude.ai/artifact/Wz66h11fAS4L2xUkM9yCRQ (artboards 1–5 plus these notes).
-Status: **waiting for Durgesh to verify the screens.** Build only after he says the screens are right.
+Status: **built (Dec 2026).** Screens approved and developed; backend additions in `backend/app/api/aws_inventory_home.py`,
+the login runner in `scripts/aws_login_all.py`, tests in `backend/tests/test_aws_inventory_home.py`.
 
 ## Ground rules
 
@@ -107,3 +108,21 @@ New backend:
 - Every screen works on the real database, existing endpoints first.
 - Tests for each new endpoint (unittest + TestClient, synthetic data, no real account data in git).
 - Login and sync never run without a button press; tabs opened by the login close only after the last login.
+
+## As built
+
+- New endpoints (all under `/api/aws-inventory`): `GET /home`, `POST /accounts`, `PUT /accounts/{name}/meta`,
+  `DELETE /accounts/{name}?confirm=`, `GET /login`, `PUT /login/settings`, `POST /login`, `GET /changes/feed`,
+  `POST /changes/seen`, `GET /search/best`, `GET /subnets`, `GET /subnets/lookup`, `GET /counts`.
+- The app's own state (display names, environments, seen changes, login script path) is in the inventory folder,
+  `_owl/ui.json`; the last login's progress in `_owl/login.json` (and `login.log`). Both are git-ignored with the inventory.
+- First use of Changes: the newest sync of each account counts as new, everything before as seen.
+- Log in to all: `scripts/aws_login_all.py --script <aws_login.py> -- <profiles>`. It calls `login_all(profiles)` if the
+  script has it, else `login(profile)` (or `login_profile`, `sso_login`, `main`, or the function set in Settings) once per
+  profile, else runs `python aws_login.py <profile>`. Anything a login returns that has `.close()` (a browser tab or page)
+  is closed after the last login, last opened first; then the script's own `close_tabs()`, `close_all()`, `cleanup()` or
+  `close()` runs. One failed login does not stop the others.
+- Commands per account: list commands the next sync runs, worked out like `account_plan` in aws_inventory.py from
+  `type_status` (no-permission types skipped, empty types wait for the sweep); child types and detail calls are not counted.
+- Old pages kept: one sync's change table (`#/changes/run`), live sync progress (`#/sync`), permissions (`#/accounts`),
+  the account page (now with name, environment and Remove), resource details, projects, settings (now with Log in to all).

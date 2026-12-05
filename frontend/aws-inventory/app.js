@@ -1,8 +1,8 @@
 "use strict";
 // AWS Inventory: reads what scripts/aws_inventory.py downloaded (its inventory.db) through
-// /api/aws-inventory. Pages are hash routes: #/ overview, #/search?q=…, #/resource/<id>,
-// #/accounts[/<profile>], #/changes?run=…, #/sync, #/compare[/<report>[/<tab>]],
-// #/projects[/<report>[/<tab>]], #/settings.
+// /api/aws-inventory. Pages are hash routes: #/ accounts & sync, #/search?q=…, #/changes[?account=],
+// #/changes/run?run=…, #/compare[/<report>[/<tab>]], #/subnets, #/resource/<id>, #/accounts[/<profile>],
+// #/sync, #/projects[/<report>[/<tab>]], #/settings.
 (() => {
   const $ = selector => document.querySelector(selector);
   const view = $("#view");
@@ -76,77 +76,243 @@
   };
   const changeText = c => c && (c.added || c.modified || c.removed) ? `+${c.added || 0} ~${c.modified || 0} −${c.removed || 0}` : "—";
 
-  // ------------------------------------------------------------------ overview
+  // ------------------------------------------------------------------ shared: environments, times, top search
 
-  async function overview() {
-    const data = await get("/overview");
-    if (!data.ready) {
-      view.innerHTML = `<header class="head"><div><p class="eyebrow">AWS Inventory</p><h1>Overview</h1></div></header>${notReady(data)}`;
-      return;
-    }
-    $("#rail-database").textContent = `inventory.db · ${bytes(data.database_bytes)}`;
-    const t = data.totals, run = data.last_run;
-    const tiles = [
-      ["Accounts ready", `${number(t.ready)} / ${number(t.accounts)}`, t.accounts - t.ready ? `${number(t.accounts - t.ready)} not ready or never synced` : "all signed in"],
-      ["Resources", number(t.resources), `in ${plural(t.regions, "account region")}`],
-      ["Last run", run ? clock(run.seconds) : "—", run ? `+${number(run.added)} added · ~${number(run.modified)} modified · −${number(run.removed)} removed` : "no sync recorded yet"],
-      ["No permission", number(t.no_permission), `types or detail calls in ${plural(t.no_permission_accounts, "account")}`],
-      ["Coverage gaps", plural(t.coverage_gaps, "account"), t.coverage_gaps ? `AWS lists ${number(t.coverage_missed)} resources we lack` : "nothing missing found"],
-    ];
-    const issueChip = {"sign-in": "bad", coverage: "warn", permission: ""};
-    view.innerHTML = `
-      <header class="head">
-        <div><p class="eyebrow">AWS Inventory</p><h1>Overview</h1>
-          <p>${run ? `Last sync ${run.stopped ? "stopped" : "finished"} ${esc(when(run.finished || run.run))}` : "No sync recorded yet"} · ${plural(t.accounts, "account")} · ${number(t.resources)} resources · inventory.db ${bytes(data.database_bytes)}</p></div>
-        <div class="actions"><a class="button primary" href="#/search">Search the inventory</a><a class="button" href="#/sync">Sync</a></div>
-      </header>
-      <section class="tiles" aria-label="Totals">${tiles.map(([label, value, detail]) =>
-        `<div class="tile"><span>${esc(label)}</span><strong class="num">${esc(value)}</strong><small>${esc(detail)}</small></div>`).join("")}</section>
-      <div class="grid">
-        <section class="card">
-          <div class="card-head"><h2>Last run</h2>${run ? `<span class="chip ${run.stopped ? "warn" : "ok"}">${run.stopped ? "Stopped" : "Done"}</span>` : ""}</div>
-          ${run ? `<p style="margin:0">${run.stopped ? "Stopped" : "Done"} in <strong>${clock(run.seconds)}</strong>: ${plural(run.accounts, "account")},
-            +${number(run.added)} ~${number(run.modified)} −${number(run.removed)}, ${plural(run.errors, "error")}${run.not_ready ? `, ${number(run.not_ready)} not ready` : ""}.</p>
-            <p class="muted" style="margin:0;font-size:13px">Skipped ${number(run.skipped_empty)} types that were empty before (until the weekly full sweep) and ${number(run.skipped_denied)} for no permission.</p>`
-            : `<p class="muted" style="margin:0">Run <code class="mono">python scripts/aws_inventory.py</code> to sync.</p>`}
-          <h2 style="margin-top:6px">Recent changes</h2>
-          ${data.recent_changes.length ? data.recent_changes.map(c => `
-            <${c.pk ? `a class="link-row" href="#/resource/${c.pk}"` : `div class="link-row"`}>
-              <span class="chip ${c.action === "added" ? "ok" : c.action === "removed" ? "bad" : ""}">${esc(c.action)}</span>
-              <strong>${esc(c.name || c.resource_id)}</strong><span class="muted">${esc(c.type)} · ${esc(c.profile || c.account_id)} · ${esc(when(c.run))}</span>
-            </${c.pk ? "a" : "div"}>`).join("") : `<p class="muted" style="margin:0">No changes recorded yet.</p>`}
-        </section>
-        <section class="card">
-          <h2>Needs a look</h2>
-          ${data.issues.length ? data.issues.map(i => `
-            <div class="issue"><span class="chip ${issueChip[i.kind] ?? ""}">${esc(i.kind)}</span>
-              <div><strong>${esc(i.title)}</strong><small>${esc(i.detail || "")}</small></div></div>`).join("")
-            : `<p class="muted" style="margin:0">Nothing needs a look: every account signed in and nothing is missing.</p>`}
-        </section>
-      </div>
-      <section class="card">
-        <div class="card-head"><h2>Saved accounts</h2>
-          <label class="filter"><span class="sr">Filter accounts</span><input id="account-filter" type="search" placeholder="Filter by name or number"></label></div>
-        <div class="table-box"><table>
-          <thead><tr><th>Account</th><th>Profile</th><th>Regions</th><th>Sign-in</th><th>Last sync</th><th>Average</th><th>Resources</th><th>No permission</th><th>Last changes</th></tr></thead>
-          <tbody id="account-rows">${data.accounts.map(a => `
-            <tr data-text="${esc(`${a.account_id} ${a.profile} ${a.alias || ""}`.toLowerCase())}">
-              <td class="num"><strong>${esc(a.account_id || "?")}</strong></td>
-              <td><a href="#/accounts/${encodeURIComponent(a.profile)}">${esc(a.profile)}</a>${a.enabled ? "" : ` <span class="chip plain">not synced</span>`}${a.retry ? ` <span class="chip warn">retry flagged</span>` : ""}</td>
-              <td class="muted">${esc(Array.isArray(a.regions) ? a.regions.join(", ") : a.regions)}</td>
-              <td>${statusChip(a.status)}</td>
-              <td class="muted num">${esc(when(a.last_sync))}</td>
-              <td class="num">${duration(a.average_seconds)}</td>
-              <td class="num">${number(a.resources)}</td>
-              <td class="num">${a.no_permission ? number(a.no_permission) : "—"}</td>
-              <td class="num">${changeText(a.changes)}</td>
-            </tr>`).join("")}</tbody>
-        </table></div>
-      </section>`;
-    $("#account-filter").addEventListener("input", event => {
-      const text = event.target.value.trim().toLowerCase();
-      document.querySelectorAll("#account-rows tr").forEach(row => { row.hidden = Boolean(text) && !row.dataset.text.includes(text); });
+  const ENV_LABEL = {dev: "Dev", stage: "Stage", mtf: "MTF", prod: "Prod"};
+  const envPill = env => `<span class="env env-${esc(env || "none")}">${esc(ENV_LABEL[env] || "No env")}</span>`;
+  const isProd = env => env === "prod";
+  // "2 h ago" from an ISO time or a run id.
+  const ago = value => {
+    if (!value) return "";
+    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?/.exec(value);
+    const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : Date.parse(value);
+    if (Number.isNaN(t)) return "";
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 90) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    const d = Math.round(s / 86400);
+    return d === 1 ? "yesterday" : `${d} days ago`;
+  };
+  const longDuration = seconds => {
+    if (seconds == null) return "—";
+    const s = Math.round(seconds);
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} m ${String(s % 60).padStart(2, "0")} s`;
+    return `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")} m`;
+  };
+  const SEARCH_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>`;
+  const topSearch = () => `<form class="top-search" role="search" data-top-search>
+      <label>${SEARCH_ICON}<span class="sr">Search all AWS data</span>
+        <input name="q" type="search" placeholder="Search IPs, CIDRs, IDs, names, tags, DNS…" autocomplete="off"><kbd>/</kbd></label></form>`;
+  function wireTopSearch() {
+    const form = view.querySelector("[data-top-search]");
+    if (!form) return;
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const q = form.q.value.trim();
+      if (q) location.hash = `#/search?${new URLSearchParams({q})}`;
     });
+  }
+  document.addEventListener("keydown", event => {
+    if (event.key !== "/" || /input|textarea|select/i.test(document.activeElement?.tagName || "")) return;
+    const box = view.querySelector("[data-top-search] input, #search-q");
+    if (box) { event.preventDefault(); box.focus(); }
+  });
+  const message = (box, text, bad) => {
+    if (!box) return;
+    box.hidden = false;
+    box.className = bad ? "error" : "notice";
+    box.textContent = text;
+  };
+
+  // ------------------------------------------------------------------ accounts & sync (home)
+
+  let homeFilter = "all";
+
+  async function homePage() {
+    const data = await get("/home");
+    if (location.hash.replace(/^#\/?/, "") !== "") return;  // left the page while it loaded
+    const t = data.totals, rows = data.accounts, enabled = rows.filter(a => a.enabled);
+    const timeAll = t.seconds_recent_runs ?? t.seconds_each_summed;
+    const timeNote = t.seconds_recent_runs != null ? "Average of the last full runs" : t.accounts_timed ? `Sum of ${plural(t.accounts_timed, "account")}' averages` : "Not timed yet: sync once";
+    const login = data.login, sync = data.sync;
+    const loginRunning = login.running;
+    const shown = rows.filter(a => homeFilter === "all" || (homeFilter === "prod") === a.prod);
+    const status = a => {
+      if (a.syncing) return `<span class="state run"><i></i>Syncing${a.syncing.total ? ` · ${Math.floor(Math.min(1, a.syncing.done / a.syncing.total) * 100)}%` : ""}</span>`;
+      if (!a.enabled) return `<span class="state off"><i></i>Left out</span>`;
+      if (a.status === "never synced") return `<span class="state off"><i></i>Never synced</span>`;
+      if (a.status !== "ok") return `<span class="state bad"><i></i>${esc({timeout: "Sign-in timed out", error: "Sign-in failed", expired: "Session expired"}[a.status] || a.status)}</span>`;
+      const errors = a.no_permission ? `<br><small class="muted">${number(a.no_permission)} no permission</small>` : "";
+      return `<span class="state ok"><i></i>Synced</span>${errors}`;
+    };
+    const loginCell = a => {
+      if (a.login && a.login.status === "logging in") return `<span class="state run"><i></i>Logging in…</span>`;
+      if (a.login && a.login.status === "failed") return `<span class="state bad" title="${esc(a.login.message || "")}"><i></i>Login failed</span>`;
+      if (a.needs_login) return `<span class="state warn"><i></i>Needs login</span>`;
+      if (a.login && a.login.status === "ok") return `<span class="state ok"><i></i>Logged in ${esc(when(a.login.at).split(", ").pop())}</span>`;
+      return a.status === "ok" ? `<span class="state ok"><i></i>Signed in</span>` : `<span class="muted">—</span>`;
+    };
+    view.innerHTML = `
+      ${topSearch()}
+      <header class="head"><div><h1>Accounts</h1>
+        <p>Every AWS account you maintain. Nothing syncs on its own: press Sync when you want fresh data.</p></div>
+        <div class="actions">
+          <button class="button" type="button" id="login-all"${loginRunning ? " disabled" : ""}>${LOCK_ICON}${loginRunning ? "Logging in…" : `Log in to all ${number(enabled.length)}`}</button>
+          <button class="button" type="button" id="add-toggle">Add account</button>
+          ${sync.running ? `<a class="button primary" href="#/sync">Syncing${sync.accounts ? ` ${number(sync.accounts.done)}/${number(sync.accounts.total)}` : ""} · view progress</a>`
+            : `<button class="button primary" type="button" id="sync-all"${enabled.length ? "" : " disabled"}>Sync all ${number(enabled.length)}${timeAll ? ` · about ${esc(roughly(timeAll))}` : ""}</button>`}
+        </div></header>
+      <p id="home-message" class="notice" hidden></p>
+      ${data.ready === false ? `<div class="notice">${esc(data.message || "No inventory database yet.")} Sync once to fill it.</div>` : ""}
+      <section class="tiles" aria-label="Totals">
+        <div class="tile"><span>Accounts</span><strong class="num">${number(t.accounts)}</strong><small>${number(t.prod)} prod · ${number(t.nonprod)} non-prod${t.accounts - t.enabled ? ` · ${number(t.accounts - t.enabled)} left out` : ""}</small></div>
+        <div class="tile"><span>Commands per full sync</span><strong class="num">${number(t.commands)}</strong><small>${enabled.length ? `${number(Math.round(t.commands / enabled.length))} per account, list commands in every region` : "no accounts yet"}</small></div>
+        <div class="tile"><span>Time to sync all</span><strong class="num">${esc(longDuration(timeAll))}</strong><small>${esc(timeNote)}</small></div>
+        <a class="tile link" href="#/changes"><span>New changes</span><strong class="num${t.new ? " accent" : ""}">${number(t.new)}</strong><small>${t.new ? `in ${plural(t.new_accounts, "account")} · see Changes` : "nothing new since you last looked"}</small></a>
+      </section>
+      ${loginStrip(data)}
+      <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
+        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Saved to the list with <code class="mono">aws_inventory.py add</code>; the account number is read from the profile. It is synced the first time you press Sync.</p></div>
+        <form id="add-form" class="form-grid three">
+          <label>AWS CLI profile<input name="profile" required placeholder="SSO profile name" autocomplete="off"></label>
+          <label>Display name <small class="muted">optional</small><input name="name" placeholder="e.g. payments-stage" autocomplete="off"></label>
+          <label>Environment<select name="env"><option value="">From the profile name</option>${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+          <label class="wide">Regions <small class="muted">comma-separated; empty: the settings' regions; all: every enabled region</small><input name="regions" placeholder="us-east-1, us-east-2"></label>
+          <div class="actions wide"><button class="button primary" type="submit" id="add-save">Save account</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
+        </form>
+        <p id="add-error" class="error" hidden></p>
+      </section>
+      <section class="card flush">
+        <div class="card-head pad"><h2>All accounts</h2>
+          <div class="segmented" role="group" aria-label="Show">${[["all", `All ${number(rows.length)}`], ["prod", `Prod ${number(t.prod)}`], ["nonprod", `Non-prod ${number(t.nonprod)}`]].map(([k, l]) =>
+            `<button type="button" data-filter="${k}" aria-pressed="${homeFilter === k}">${l}</button>`).join("")}</div></div>
+        ${rows.length ? `<div class="table-box"><table class="accounts">
+          <thead><tr><th>Account</th><th>Environment</th><th>Login</th><th>Last sync</th><th>Status</th><th class="right">Commands</th><th class="right">Avg sync time</th><th>New changes</th><th><span class="sr">Sync</span></th></tr></thead>
+          <tbody>${shown.map(a => `<tr class="${a.enabled ? "" : "off"}">
+            <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong><span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number not known yet")}</span></a></td>
+            <td><label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
+              ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></td>
+            <td class="nowrap">${loginCell(a)}</td>
+            <td class="nowrap"><span class="num">${esc(when(a.last_sync))}</span><br><small class="muted">${esc(ago(a.last_sync))}</small></td>
+            <td>${status(a)}</td>
+            <td class="right num" title="${number(a.commands_full_sweep)} on a full sweep, plus detail calls per resource">${number(a.commands)}</td>
+            <td class="right num">${esc(longDuration(a.average_seconds))}</td>
+            <td>${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : `<span class="muted">—</span>`}</td>
+            <td class="right"><button class="button small" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></td>
+          </tr>`).join("")}</tbody>
+          <tfoot><tr><td><strong>Total</strong></td><td></td><td></td><td></td><td></td><td class="right num"><strong>${number(t.commands)}</strong></td>
+            <td class="right num"><strong>${esc(longDuration(timeAll))}</strong></td><td>${t.new ? `<strong class="accent">${number(t.new)} new</strong>` : ""}</td><td></td></tr></tfoot>
+        </table></div>` : `<div class="empty"><strong>No accounts yet.</strong><span>Add the AWS CLI profile of each account you maintain.</span></div>`}
+      </section>`;
+    wireTopSearch();
+    const box = $("#home-message");
+    view.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => { homeFilter = b.dataset.filter; homePage().catch(failed); }));
+    const card = $("#add-card"), form = $("#add-form");
+    $("#add-toggle").addEventListener("click", () => { card.hidden = !card.hidden; if (!card.hidden) form.profile.focus(); });
+    $("#add-cancel").addEventListener("click", () => { card.hidden = true; });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("#add-save"), error = $("#add-error");
+      error.hidden = true;
+      busy(button, "Saving…");
+      try {
+        const r = await send("/accounts", "POST", {profile: form.profile.value.trim(), name: form.name.value.trim(), env: form.env.value,
+          regions: words(form.regions.value)});
+        await homePage();
+        message($("#home-message"), `Saved ${r.profile}${r.account_id ? ` (${r.account_id})` : ""}.${r.warning ? ` Warning: ${r.warning}` : " Press Sync to download it."}`, Boolean(r.warning));
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+        idleButton(button);
+      }
+    });
+    view.querySelectorAll("[data-env]").forEach(select => select.addEventListener("change", async () => {
+      try {
+        await send(`/accounts/${encodeURIComponent(select.dataset.env)}/meta`, "PUT", {name: select.dataset.name, env: select.value});
+        await homePage();
+      } catch (e) { message(box, e.message, true); }
+    }));
+    const startSync = async (profiles, button) => {
+      busy(button, "Starting…");
+      try {
+        await send("/sync", "POST", {profiles});
+        location.hash = "#/sync";
+      } catch (e) {
+        message(box, e.message, true);
+        idleButton(button);
+      }
+    };
+    const all = $("#sync-all");
+    if (all) all.addEventListener("click", () => startSync([], all));
+    view.querySelectorAll("[data-sync]").forEach(b => b.addEventListener("click", () => startSync([b.dataset.sync], b)));
+    wireLogin(data, box);
+    if (sync.running || loginRunning) {
+      timer = setTimeout(() => { if (location.hash.replace(/^#\/?/, "") === "") homePage().catch(failed); }, 3000);
+    }
+  }
+
+  const LOCK_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>`;
+  const roughly = seconds => seconds < 90 ? `${Math.round(seconds)} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
+
+  function loginStrip(data) {
+    const login = data.login, need = data.totals.needs_login;
+    if (!login.configured) {
+      return `<section class="strip">${LOCK_ICON}<div><strong>Log in to all from here.</strong> Point OWL at your aws_login.py once; Log in to all then runs it for every account and closes the browser tabs it opened after the last login.</div>
+        <form id="login-path" class="inline-form"><label><span class="sr">Path of aws_login.py</span><input name="script" placeholder="/Users/you/tools/aws_login.py" required></label><button class="button small" type="submit">Save</button></form></section>`;
+    }
+    if (login.running) {
+      return `<section class="strip run">${LOCK_ICON}<div><strong>Logging in to every account, one after another.</strong> The tabs it opens are closed after the last login.</div><span id="login-progress" class="muted"></span></section>`;
+    }
+    if (login.state === "failed" || login.state === "ended") {
+      return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not log in to every account</strong> (${esc(when(login.finished))}). The Login column shows which; hover a failure for its message.</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
+    }
+    if (need.length) {
+      return `<section class="strip">${LOCK_ICON}<div><strong>${plural(need.length, "account needs", "accounts need")} a login</strong> before ${need.length === 1 ? "it" : "they"} can sync: ${esc(need.join(", "))}.</div><button class="button small" type="button" data-login-again>Log in to all</button></section>`;
+    }
+    return "";
+  }
+
+  function wireLogin(data, box) {
+    const start = async button => {
+      if (!data.login.configured) {
+        const field = $("#login-path input");
+        if (field) field.focus();
+        message(box, "Set the path of your aws_login.py first, in the strip below.", true);
+        return;
+      }
+      busy(button, "Starting…");
+      try {
+        await send("/login", "POST", {});
+        await homePage();
+      } catch (e) {
+        message(box, e.message, true);
+        idleButton(button);
+      }
+    };
+    $("#login-all").addEventListener("click", event => start(event.currentTarget));
+    view.querySelectorAll("[data-login-again]").forEach(b => b.addEventListener("click", () => start(b)));
+    const pathForm = $("#login-path");
+    if (pathForm) pathForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        await send("/login/settings", "PUT", {script: pathForm.script.value.trim(), function: ""});
+        await homePage();
+        message($("#home-message"), "Saved. Log in to all now runs it for every account.");
+      } catch (e) { message(box, e.message, true); }
+    });
+  }
+
+  // The rail's "N new" next to Changes, and the last full sync at its foot.
+  async function railStatus() {
+    try {
+      const feed = await get("/changes/feed?runs=1&per_run=1");
+      const badge = $("#rail-new");
+      if (badge) { badge.hidden = !feed.new; badge.textContent = `${number(feed.new)} new`; }
+      const last = $("#rail-last"), run = feed.last_run;
+      if (last && run) last.innerHTML = `Last sync<br><strong>${esc(when(run.finished || run.run))}</strong>${run.seconds ? ` · ${esc(longDuration(run.seconds))}` : ""}`;
+    } catch { /* the rail stays as it is */ }
   }
 
   // ------------------------------------------------------------------ search
@@ -163,86 +329,234 @@
     return html;
   }
 
-  async function search(params) {
-    const q = params.get("q") || "";
-    const chosen = {account: params.get("account") || "", type: params.get("type") || "", region: params.get("region") || ""};
+  // ------------------------------------------------------------------ search, with a best match
+
+  const KIND_ICON = {"Network interfaces": "ENI", Instances: "EC2", "Security groups": "SG", Subnets: "NET", "DNS records": "DNS",
+    "Load balancers": "LB", "VPC endpoints": "VPCE", VPCs: "VPC", IAM: "IAM", Other: "•"};
+  const WHY_TEXT = {"Exact IP": "Exact private IP", "Exact ID": "Exact resource ID", "Exact name": "Exact name", "Exact value": "Exact value",
+    "IP in CIDR": "The IP falls in this CIDR", Contains: "Contains what you typed"};
+
+  async function searchPage(params) {
+    const q = params.get("q") || "", account = params.get("account") || "", scope = params.get("scope") || "", kind = params.get("kind") || "";
     filterCache = filterCache || await get("/filters");
-    if (!filterCache.ready) {
-      view.innerHTML = `<header class="head"><div><h1>Search</h1></div></header>${notReady(filterCache)}`;
-      return;
-    }
-    const option = (value, label, selected) => `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(label)}</option>`;
+    const accountsList = filterCache.ready ? filterCache.accounts : [];
+    const pick = account ? `a:${account}` : scope ? `s:${scope}` : "";
     view.innerHTML = `
-      <header class="head"><div><h1>Search</h1>
-        <p>Every account, region and resource: names, ids, ARNs, IPs, CIDRs, tags, DNS names and nslookup answers, policy text.</p></div></header>
-      <form class="card search-form" role="search" id="search-form">
-        <div class="search-row">
-          <label class="search-box"><span class="sr">Search the inventory</span>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-            <input id="search-q" name="q" type="search" value="${esc(q)}" placeholder="10.20.1.15, sg-0a1…, api.example.sep, dev_ghdjegd" autocomplete="off"></label>
-          <button class="button primary" type="submit">Search</button>
-        </div>
-        <div class="narrow">
-          <label>Account <select name="account">${option("", `All ${filterCache.accounts.length} accounts`, chosen.account)}${filterCache.accounts.map(a => option(a.account_id, `${a.profile || a.account_id} (${a.account_id})`, chosen.account)).join("")}</select></label>
-          <label>Type <select name="type">${option("", "All types", chosen.type)}${[...new Set(filterCache.types.map(t => t.type.split("/")[0]))].map(s => option(s, `${s} (all)`, chosen.type)).join("")}${filterCache.types.map(t => option(t.type, `${t.type} (${number(t.count)})`, chosen.type)).join("")}</select></label>
-          <label>Region <select name="region">${option("", "All regions", chosen.region)}${filterCache.regions.map(r => option(r, r, chosen.region)).join("")}</select></label>
-          <span class="try">Try: ${["0.0.0.0/0", "sg-", ".sep", "eks"].map(s => `<button type="button" data-try="${esc(s)}">${esc(s)}</button>`).join(" · ")}</span>
-        </div>
+      <form class="search-hero" role="search" id="search-form">
+        <label class="search-box">${SEARCH_ICON}<span class="sr">Search all AWS data</span>
+          <input id="search-q" name="q" type="search" value="${esc(q)}" placeholder="10.20.14.37, sg-0a1…, api.example.sep, payments-api" autocomplete="off"></label>
+        <button class="button primary" type="submit">Search</button>
+        <span class="muted" id="search-count"></span>
       </form>
-      <div id="search-results"></div>`;
+      <div id="search-results">${q ? `<p class="muted">Searching…</p>` : `<div class="empty"><strong>Search everything the inventory holds.</strong>
+        <span>IPs, CIDRs, IDs, ARNs, names, tags, DNS names and their answers. An exact IP or ID comes first as the best match.</span></div>`}</div>`;
     const form = $("#search-form");
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const next = new URLSearchParams();
-      for (const [key, value] of new FormData(form)) if (String(value).trim()) next.set(key, String(value).trim());
+      const next = new URLSearchParams(params);
+      next.set("q", form.q.value.trim());
+      next.delete("kind");
       location.hash = `#/search?${next}`;
     });
-    form.querySelectorAll("select").forEach(select => select.addEventListener("change", () => form.requestSubmit()));
-    form.querySelectorAll("[data-try]").forEach(button => button.addEventListener("click", () => {
-      $("#search-q").value = button.dataset.try;
-      form.requestSubmit();
-    }));
-    if (!q) {
-      $("#search-q").focus();
-      return;
-    }
-    const box = $("#search-results");
-    box.innerHTML = `<p class="muted">Searching…</p>`;
-    const data = await get(`/search?${new URLSearchParams({q, ...chosen, limit: "100"})}`);
+    if (!q) { $("#search-q").focus(); return; }
+    const data = await get(`/search/best?${new URLSearchParams({q, account, scope, limit: "200"})}`);
+    if (!data.ready) { $("#search-results").innerHTML = notReady(data); return; }
     const terms = q.split(/\s+/).filter(Boolean);
-    const count = (key, label) => {
-      const map = new Map();
-      for (const hit of data.hits) map.set(hit[key], {label: label(hit), count: (map.get(hit[key])?.count || 0) + 1});
-      return [...map].sort((a, b) => b[1].count - a[1].count);
-    };
-    const facet = (title, param, rows) => `<section class="card facet"><h2 style="font-size:14px">${esc(title)}</h2>${rows.map(([value, r]) =>
-      `<button type="button" data-facet="${esc(param)}" data-value="${esc(value)}"><span>${esc(r.label)}</span><span class="muted num">${number(r.count)}</span></button>`).join("")}</section>`;
-    const accounts = new Set(data.hits.map(h => h.account_id));
-    box.innerHTML = data.hits.length ? `
-      <div class="results">
-        <section aria-label="Results" style="display:flex;flex-direction:column;gap:12px;min-width:0">
-          <p class="muted" style="margin:0"><strong style="color:var(--text)">${plural(data.hits.length, "match", "matches")}</strong> in ${plural(accounts.size, "account")} · best first${data.hits.length >= data.limit ? " · showing the first 100, narrow it to see more" : ""}</p>
-          ${data.hits.map(hit => `
-            <a class="hit" href="#/resource/${hit.id}">
-              <span class="hit-top"><span class="chip">${esc(hit.type)}</span><strong>${esc(hit.name || hit.resource_id)}</strong>
-                <span class="muted" style="font-size:13px">${esc(hit.profile || hit.account_id)} (${esc(hit.account_id)}) · ${esc(hit.region)}</span></span>
-              <span class="mono muted">id: ${esc(hit.resource_id)}</span>
-              ${hit.where.map(w => {
-                const [path, ...rest] = w.split(" = ");
-                return `<span class="where">${esc(path)} = ${highlight(rest.join(" = "), terms)}</span>`;
-              }).join("")}
-            </a>`).join("")}
-        </section>
-        <aside aria-label="Narrow the results" style="display:flex;flex-direction:column;gap:16px;min-width:0">
-          ${facet("By account", "account", count("account_id", h => h.profile || h.account_id))}
-          ${facet("By type", "type", count("type", h => h.type))}
-        </aside>
-      </div>` : `<div class="empty"><strong>Nothing found for “${esc(q)}”.</strong><span>Search matches any part of a value; try fewer or shorter words, or clear the filters.</span></div>`;
-    box.querySelectorAll("[data-facet]").forEach(button => button.addEventListener("click", () => {
+    const link = (key, value) => { const next = new URLSearchParams(params); value ? next.set(key, value) : next.delete(key); return `#/search?${next}`; };
+    const hits = kind ? data.hits.filter(h => h.kind === kind) : data.hits;
+    const best = data.best;
+    $("#search-count").textContent = `${plural(data.total, "result")}`;
+    const others = best ? hits.filter(h => h.id !== best.id) : hits;
+    const option = (value, label) => `<option value="${esc(value)}"${value === pick ? " selected" : ""}>${esc(label)}</option>`;
+    $("#search-results").innerHTML = `
+      <div class="toolbar">
+        <div class="chips-row">${[["", "All", data.total], ...data.kinds.map(([k, n]) => [k, k, n])].map(([k, label, n]) =>
+          `<a class="pill" href="${link("kind", k)}"${k === kind ? ` aria-current="true"` : ""}>${esc(label)} <span>${number(n)}</span></a>`).join("")}</div>
+        <label class="select-label">Accounts <select id="scope">${option("", `All ${accountsList.length}`)}${option("s:prod", "Prod only")}${option("s:nonprod", "Non-prod only")}
+          ${accountsList.map(a => option(`a:${a.account_id}`, `${a.profile || a.account_id} (${a.account_id})`)).join("")}</select></label>
+      </div>
+      ${!data.total ? `<div class="empty"><strong>Nothing found for “${esc(q)}”.</strong><span>Search matches any part of a value; try fewer or shorter words, or all accounts.</span></div>` : ""}
+      ${best && (!kind || best.kind === kind) ? bestCard(best, q, data.is_ip) : ""}
+      ${others.length ? `<section class="stack"><h2 class="section-title">Other matches</h2><div class="card flush list">
+        ${others.slice(0, 150).map(h => {
+          const where = h.where.find(w => terms.some(t => w.toLowerCase().includes(t.toLowerCase()))) || h.where[0] || "";
+          const [field, ...rest] = where.split(" = ");
+          return `<a class="result" href="#/resource/${h.id}">
+            <span class="kind-icon">${esc(KIND_ICON[h.kind] || "•")}</span>
+            <span class="result-main"><strong>${esc(h.name || h.resource_id)}</strong> <span class="mono muted">${esc(h.name ? h.resource_id : "")}</span>
+              <small>${esc(h.type)}${field ? ` · matched in <span class="mono">${esc(field)}</span>${rest.length ? `: <span class="mono">${highlight(rest.join(" = "), terms)}</span>` : ""}` : ""}</small></span>
+            ${envPill(h.env)}
+            <span class="result-acct">${esc(h.profile || h.account_id)}<small class="muted">${esc(h.region)}</small></span>
+            <span class="result-why">${esc(h.why)}</span></a>`;
+        }).join("")}</div>${others.length > 150 ? `<p class="muted">Showing 150 of ${number(others.length)}; narrow it by kind or account.</p>` : ""}</section>` : ""}`;
+    $("#scope").addEventListener("change", event => {
       const next = new URLSearchParams(params);
-      next.set(button.dataset.facet, button.dataset.value);
+      next.delete("account"); next.delete("scope");
+      const [k, v] = event.target.value.split(":");
+      if (k === "a") next.set("account", v);
+      if (k === "s") next.set("scope", v);
       location.hash = `#/search?${next}`;
+    });
+    const copy = $("#best-copy");
+    if (copy) copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = "Copied"; }
+      catch { copy.textContent = "Copy failed"; }
+      setTimeout(() => { copy.textContent = copy.dataset.label; }, 1500);
+    });
+  }
+
+  function bestCard(b, q, isIp) {
+    const terms = [q];
+    const fact = (label, value) => `<div class="fact"><span>${esc(label)}</span><strong>${value}</strong></div>`;
+    const res = (x, withCidr = true) => x ? `${x.id ? `<a href="#/resource/${x.id}">${esc(x.name || x.resource_id)}</a>` : esc(x.name || x.resource_id)}${withCidr && x.cidr ? ` <span class="mono muted">${esc(x.cidr)}</span>` : ""}` : `<span class="muted">—</span>`;
+    const ips = b.private_ips.length ? b.private_ips.map(ip => `<span class="mono">${highlight(ip, terms)}</span>`).join(", ") : "";
+    const copyText = isIp ? q : b.resource_id;
+    const refs = b.references || {};
+    return `<section class="card best">
+      <div class="best-head"><span class="best-tag">Best match</span><span class="muted">${esc(WHY_TEXT[b.why] || b.why)} · ${esc(b.kind)}</span></div>
+      <div class="best-title">
+        <div><p class="muted" style="margin:0">${esc(b.type)}</p>
+          <h2>${esc(b.name || b.resource_id)} ${b.name ? `<span class="mono muted">${esc(b.resource_id)}</span>` : ""}</h2>
+          <p class="best-where">${envPill(b.env)} <span>${esc(b.profile || "")}</span> <span class="mono muted">${esc(b.account_id)}</span> <span class="muted">· ${esc(b.region)}</span></p></div>
+        <div class="actions"><button class="button" type="button" id="best-copy" data-copy="${esc(copyText)}" data-label="Copy ${isIp ? "IP" : "ID"}">Copy ${isIp ? "IP" : "ID"}</button>
+          <a class="button" href="#/resource/${b.id}">Open</a>
+          ${b.subnet ? `<a class="button primary" href="#/subnets?${new URLSearchParams({account: b.account_id, vpc: (b.vpc || {}).resource_id || "", ip: isIp ? q : (b.private_ips[0] || "")})}">Show in subnet map</a>` : ""}</div>
+      </div>
+      <div class="facts">
+        ${ips ? fact(b.private_ips.length > 1 ? "Private IPs" : "Private IP", ips) : ""}
+        ${fact("Subnet", res(b.subnet))}
+        ${fact("VPC", res(b.vpc))}
+        ${b.attached ? fact("Attached to", `<span class="mono">${esc(b.attached)}</span>`) : ""}
+      </div>
+      ${isIp && (refs.rules || refs.dns) ? `<p style="margin:0">Also referenced by ${refs.rules ? `<strong>${plural(refs.rules, "firewall rule")}</strong> (security groups and network ACLs)` : ""}${refs.rules && refs.dns ? " and " : ""}${refs.dns ? `<strong>${plural(refs.dns, "DNS record")}</strong>` : ""}, in the matches below.</p>` : ""}
+    </section>`;
+  }
+
+  // ------------------------------------------------------------------ changes feed
+
+  const ACTION = {added: ["Added", "ok"], removed: ["Removed", "bad"], modified: ["Changed", "warn"]};
+
+  async function changesPage(params) {
+    const account = params.get("account") || "", all = params.get("show") === "all";
+    const data = await get(`/changes/feed?${new URLSearchParams({account, only_new: all ? "false" : "true", days: "30"})}`);
+    if (!data.ready) { view.innerHTML = `${topSearch()}<header class="head"><div><h1>Changes</h1></div></header>${notReady(data)}`; wireTopSearch(); return; }
+    const link = changes => { const next = new URLSearchParams(params); for (const [k, v] of Object.entries(changes)) v ? next.set(k, v) : next.delete(k); return `#/changes?${next}`; };
+    const total = data.accounts.reduce((n, a) => n + a.new, 0);
+    const chosen = data.accounts.find(a => a.account_id === account);
+    view.innerHTML = `
+      ${topSearch()}
+      <header class="head"><div><h1>Changes</h1><p>What each sync found added, removed or changed, with the date and time it was seen.</p></div>
+        <div class="actions">
+          <div class="segmented" role="group" aria-label="Show"><a href="${link({show: ""})}" aria-pressed="${!all}">New only · ${number(chosen ? chosen.new : total)}</a><a href="${link({show: "all"})}" aria-pressed="${all}">All · last 30 days</a></div>
+          <button class="button" type="button" id="seen"${(chosen ? chosen.new : total) ? "" : " disabled"}>${chosen ? `Mark ${esc(chosen.name || chosen.profile)} as seen` : "Mark all as seen"}</button>
+        </div></header>
+      <div class="split">
+        <aside class="card account-list" aria-label="Accounts you maintain">
+          <p class="list-title">Accounts you maintain</p>
+          <a href="${link({account: ""})}" class="acct-row"${!account ? ` aria-current="true"` : ""}><i class="dot all"></i><span><strong>All accounts</strong><small>${plural(data.accounts.length, "account")}</small></span>${total ? `<span class="new-tag">New ${number(total)}</span>` : `<span class="up">Up to date</span>`}</a>
+          ${data.accounts.map(a => `<a href="${link({account: a.account_id || ""})}" class="acct-row"${a.account_id === account ? ` aria-current="true"` : ""}>
+            <i class="dot env-${esc(a.env || "none")}"></i><span><strong>${esc(a.name || a.profile)}</strong><small>${esc(ENV_LABEL[a.env] || "No env")} · synced ${esc(a.last_sync ? ago(a.last_sync) : "never")}</small></span>
+            ${a.new ? `<span class="new-tag">New ${number(a.new)}</span>` : `<span class="up">Up to date</span>`}</a>`).join("")}
+        </aside>
+        <div class="stack" id="feed">${data.groups.length ? data.groups.map((g, gi) => `
+          <section class="card flush run">
+            <div class="run-head"><strong>${esc(when(g.finished || g.run))}</strong><span class="muted">${esc(g.profile || g.account_id)}${g.seconds ? ` · sync took ${esc(longDuration(g.seconds))}` : ""}</span>
+              <span class="grow"></span><span class="count ok">+${number(g.added)}</span><span class="count bad">−${number(g.removed)}</span><span class="count warn">~${number(g.modified)}</span>
+              ${g.new ? `<span class="new-tag">New</span>` : ""}</div>
+            ${g.items.map((c, i) => `<div class="change-row">
+              <span class="action ${ACTION[c.action][1]}">${ACTION[c.action][0]}</span>
+              <div class="grow"><div>${c.pk ? `<a href="#/resource/${c.pk}"><strong>${esc(c.name || c.resource_id)}</strong></a>` : `<strong>${esc(c.name || c.resource_id)}</strong>`} <span class="mono muted">${esc(c.name ? c.resource_id : "")}</span></div>
+                <small class="muted">${esc(c.type)} · ${esc(c.region)}</small>
+                ${c.action === "modified" ? `<div><button class="link-button" type="button" data-diff="${gi}:${i}" aria-expanded="false">What changed</button><div class="diff-box" id="diff-${gi}-${i}" hidden></div></div>` : ""}</div>
+              <span class="muted num">${esc(when(g.run).split(", ").pop())}</span></div>`).join("")}
+            ${g.n > g.items.length ? `<div class="change-row"><a href="#/changes/run?${new URLSearchParams({run: g.run, account: g.account_id})}">All ${number(g.n)} changes of this sync</a></div>` : ""}
+          </section>`).join("")
+          : `<div class="empty"><strong>${all ? "No changes in the last 30 days." : "Nothing new."}</strong><span>${all ? "Syncs that find nothing new leave nothing here." : `New changes show here after the next sync. <a href="${link({show: "all"})}">See the last 30 days</a>.`}</span></div>`}
+        </div>
+      </div>`;
+    wireTopSearch();
+    $("#seen").addEventListener("click", async event => {
+      busy(event.currentTarget, "Marking…");
+      await send("/changes/seen", "POST", {account});
+      await changesPage(params);
+      railStatus();
+    });
+    view.querySelectorAll("[data-diff]").forEach(button => button.addEventListener("click", async () => {
+      const [gi, i] = button.dataset.diff.split(":").map(Number), g = data.groups[gi], c = g.items[i];
+      const box = $(`#diff-${gi}-${i}`), open = box.hidden;
+      box.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+      if (!open || box.dataset.loaded) return;
+      box.innerHTML = `<span class="muted">Loading…</span>`;
+      try {
+        const d = await get(`/changes/diff?${new URLSearchParams({run: g.run, account: g.account_id, region: c.region, type: c.type, id: c.resource_id})}`);
+        const value = v => v === undefined ? "—" : esc(typeof v === "string" ? v : JSON.stringify(v));
+        box.innerHTML = d.diff.length ? d.diff.map(x => `<div class="diff-line"><span class="mono muted">${esc(x.path)}</span>
+          ${x.op !== "added" ? `<span class="was mono">${value(x.old)}</span>` : ""}${x.op === "changed" ? " → " : ""}${x.op !== "removed" ? `<span class="now mono">${value(x.new)}</span>` : ""}</div>`).join("")
+          : `<span class="muted">No field changes were recorded for it.</span>`;
+        box.dataset.loaded = "1";
+      } catch (e) { box.innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
     }));
+  }
+
+  // ------------------------------------------------------------------ subnets & IPs
+
+  const CATEGORY = {ec2: "EC2 / ENI", lb: "Load balancer", endpoint: "VPC endpoint", compute: "Lambda / EKS", nat: "NAT gateway", data: "Database / storage", tgw: "Transit gateway"};
+
+  async function subnetsPage(params) {
+    const data = await get(`/subnets?${new URLSearchParams({account: params.get("account") || "", vpc: params.get("vpc") || ""})}`);
+    if (!data.ready) { view.innerHTML = `${topSearch()}<header class="head"><div><h1>Subnets &amp; IPs</h1></div></header>${notReady(data)}`; wireTopSearch(); return; }
+    const ip = params.get("ip") || "";
+    const vpc = data.vpcs.find(v => v.id === data.vpc);
+    const used = {};
+    data.subnets.forEach(s => s.ips.forEach(x => { used[x.category] = (used[x.category] || 0) + 1; }));
+    view.innerHTML = `
+      ${topSearch()}
+      <header class="head"><div><h1>Subnets &amp; IPs</h1><p>Every IP the inventory knows, placed in the subnet it falls into. From the network interfaces, which everything in a VPC has.</p></div>
+        ${data.accounts.length ? `<div class="actions">
+          <label class="select-label">Account <select id="pick-account">${data.accounts.map(a => `<option value="${esc(a.account_id)}"${a.account_id === data.account.account_id ? " selected" : ""}>${esc(a.name || a.profile)} (${esc(a.account_id)})</option>`).join("")}</select></label>
+          <label class="select-label">VPC <select id="pick-vpc">${data.vpcs.map(v => `<option value="${esc(v.id)}"${v.id === data.vpc ? " selected" : ""}>${esc(v.name || v.id)} · ${esc(v.cidr || "")} · ${plural(v.subnets, "subnet")}</option>`).join("")}</select></label>
+        </div>` : ""}</header>
+      <form class="card lookup" id="lookup">
+        <label class="lookup-box"><span>Which subnet is this IP in?</span><input name="ip" class="mono" value="${esc(ip)}" placeholder="10.20.15.88" autocomplete="off"></label>
+        <button class="button" type="submit">Find</button><div id="lookup-result" class="grow"></div>
+      </form>
+      ${!data.accounts.length ? `<div class="empty"><strong>No subnets in the inventory yet.</strong><span>Sync an account that has VPCs; subnets and network interfaces are listed on every sync.</span></div>` : `
+      <div class="legend">${Object.entries(CATEGORY).filter(([k]) => used[k]).map(([k, label]) => `<span><i class="cat-${k}"></i>${esc(label)} ${number(used[k])}</span>`).join("")}
+        <span class="grow"></span><span class="muted">${esc(vpc ? `${vpc.name || vpc.id} ${vpc.cidr || ""}` : "")} · ${plural(data.subnets.length, "subnet")} · ${plural(data.ips, "IP")} known</span></div>
+      <div class="subnet-grid">${data.subnets.map(s => {
+        const share = s.usable ? Math.min(1, s.used / s.usable) : 0;
+        return `<section class="card subnet" id="subnet-${esc(s.id)}">
+          <div class="card-head"><div><h2>${esc(s.name)}</h2><small class="muted"><span class="mono" style="color:var(--text)">${esc(s.cidr)}</span> · ${esc(s.az || s.region)} · ${esc(s.kind)}</small></div>
+            <div class="right"><strong class="num" style="font-size:16px">${number(s.used)}</strong> <small class="muted">/ ${number(s.usable)} IPs</small></div></div>
+          <div class="bar thin" role="progressbar" aria-label="${esc(s.name)} IPs used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share * 100)}"><span style="width:${Math.max(share ? 2 : 0, share * 100).toFixed(1)}%"></span></div>
+          <div class="ip-chips">${s.ips.map(x => `<a class="ip-chip${x.ip === ip ? " found" : ""}" href="#/resource/${x.id}" title="${esc(CATEGORY[x.category] || x.category)}: ${esc(x.what)}"><i class="cat-${esc(x.category)}"></i><span class="mono">${esc(x.ip)}</span><span class="muted">${esc(x.what)}</span></a>`).join("")
+            || `<span class="muted">No known IPs${s.used ? `; AWS says ${number(s.used)} are in use (by things not synced)` : ""}.</span>`}</div>
+        </section>`;
+      }).join("")}</div>`}`;
+    wireTopSearch();
+    const go = changes => { const next = new URLSearchParams(params); for (const [k, v] of Object.entries(changes)) v ? next.set(k, v) : next.delete(k); location.hash = `#/subnets?${next}`; };
+    const acct = $("#pick-account"), vpcPick = $("#pick-vpc");
+    if (acct) acct.addEventListener("change", () => go({account: acct.value, vpc: ""}));
+    if (vpcPick) vpcPick.addEventListener("change", () => go({vpc: vpcPick.value}));
+    const lookup = async value => {
+      const box = $("#lookup-result");
+      if (!value) { box.innerHTML = ""; return; }
+      try {
+        const r = await get(`/subnets/lookup?${new URLSearchParams({ip: value})}`);
+        box.innerHTML = r.matches.length ? r.matches.map(m => `<div><span class="state ok"><i></i>In ${esc(m.name || m.subnet)}</span> <span class="mono muted">${esc(m.cidr)}</span>
+            · ${esc(m.profile || m.account_id)} ${envPill(m.env)} · ${esc(m.az || m.region)} ·
+            ${m.used_by.length ? m.used_by.map(u => `<a href="#/resource/${u.id}">${esc(u.what)}</a>`).join(", ") : `<span class="muted">not used by anything yet</span>`}
+            ${m.account_id !== data.account.account_id || m.vpc !== data.vpc ? ` · <a href="#/subnets?${new URLSearchParams({account: m.account_id, vpc: m.vpc, ip: value})}">show it</a>` : ""}</div>`).join("")
+          : `<span class="state warn"><i></i>Not in any subnet the inventory knows</span>`;
+      } catch (e) { box.innerHTML = `<span class="error-text">${esc(e.message)}</span>`; }
+    };
+    $("#lookup").addEventListener("submit", event => { event.preventDefault(); const v = event.target.ip.value.trim(); if (v !== ip) go({ip: v}); else lookup(v); });
+    if (ip) {
+      lookup(ip);
+      const hit = view.querySelector(".ip-chip.found");
+      if (hit) setTimeout(() => hit.scrollIntoView({block: "center"}), 50);
+    }
   }
 
   // ------------------------------------------------------------------ resource
@@ -365,7 +679,8 @@
     const rows = data.accounts.filter(ACCOUNT_VIEWS[shown][1]);
     const t = data.totals;
     view.innerHTML = `
-      <header class="head"><div><p class="eyebrow">Run</p><h1>Accounts &amp; permissions</h1>
+      ${topSearch()}
+      <header class="head"><div><h1>Accounts &amp; permissions</h1>
         <p>Every saved account: its regions, sign-in, speed and what it has no permission for. Open one to flag its permissions for a retry.</p></div>
         <div class="actions"><a class="button primary" href="#/sync">Sync</a></div></header>
       <section class="tiles" aria-label="Totals">
@@ -395,6 +710,7 @@
             </tr>`).join("")}</tbody></table></div>`
           : `<p class="muted" style="margin:0">No account is ${esc(ACCOUNT_VIEWS[shown][0].toLowerCase())}.</p>`}
       </section>`;
+    wireTopSearch();
     $("#account-filter").addEventListener("input", event => {
       const text = event.target.value.trim().toLowerCase();
       document.querySelectorAll("#account-rows tr").forEach(row => { row.hidden = Boolean(text) && !row.dataset.text.includes(text); });
@@ -402,17 +718,19 @@
   }
 
   async function accountPage(name) {
-    const a = await get(`/accounts/${encodeURIComponent(name)}`);
+    const [a, home] = await Promise.all([get(`/accounts/${encodeURIComponent(name)}`), get("/home").catch(() => ({accounts: []}))]);
+    const m = home.accounts.find(x => x.profile === a.profile) || {};
     const regions = Array.isArray(a.regions) ? a.regions.join(", ") : a.regions;
     const resources = a.by_region.reduce((sum, r) => sum + r.count, 0);
     const retryText = !a.retry ? "" : a.retry.includes("*") ? "everything it had no permission for" : a.retry.join(", ");
     const cov = a.coverage;
     const missed = cov ? Object.entries(cov.missed_types || {}) : [];
     view.innerHTML = `
-      <a href="#/accounts" style="font-size:13px;font-weight:600">← Accounts</a>
+      ${topSearch()}
+      <a href="#/" class="back">‹ Accounts</a>
       <header class="head">
         <div style="display:flex;flex-direction:column;gap:8px">
-          <h1>${esc(a.profile)}</h1>
+          <h1>${esc(m.name || a.profile)} ${envPill(m.env)}</h1>
           <p style="margin:0"><span class="num">${esc(a.account_id || "account number not known yet")}</span>${a.alias ? ` · ${esc(a.alias)}` : ""} · ${esc(regions)}
             ${a.synced ? statusChip(a.connectivity || "ok") : statusChip("never synced")}${a.enabled ? "" : ` <span class="chip plain">left out of the syncs</span>`}</p>
         </div>
@@ -423,6 +741,17 @@
         </div>
       </header>
       <p id="account-message" class="notice" hidden></p>
+      <section class="card">
+        <div class="card-head"><h2>Name and environment</h2><span class="muted">The environment says whether it counts as prod or non-prod here and in Prod vs non-prod.</span></div>
+        <form class="form-grid three" id="meta-form">
+          <label>Display name <small class="muted">optional</small><input name="name" value="${esc(m.name || "")}" placeholder="${esc(a.profile)}"></label>
+          <label>Environment<select name="env"><option value="">From the profile name${m.env && !m.env_set ? ` (${esc(ENV_LABEL[m.env])})` : ""}</option>${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${m.env_set && m.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+          <div class="actions" style="align-self:end"><button class="button" type="submit">Save</button></div>
+        </form>
+        <details><summary class="link-button" style="text-decoration:none">Remove this account</summary>
+          <p class="muted" style="margin:8px 0">Forgets the profile (<code class="mono">aws_inventory.py remove</code>): it is no longer synced. What was downloaded stays in the inventory.</p>
+          <div class="actions"><label class="filter"><span class="sr">Type the profile name to confirm</span><input id="remove-confirm" placeholder="Type ${esc(a.profile)}"></label><button class="button danger" type="button" id="remove-account">Remove</button></div></details>
+      </section>
       <section class="tiles" aria-label="Totals">
         <div class="tile"><span>Resources</span><strong class="num">${number(resources)}</strong><small>in ${plural(a.by_region.length, "region")}</small></div>
         <div class="tile"><span>Last sync</span><strong class="num">${esc(when(a.last_sync))}</strong><small>took ${duration(a.last_seconds)}${a.last_full_sweep ? ` · full sweep ${esc(when(a.last_full_sweep))}` : ""}</small></div>
@@ -477,6 +806,22 @@
         button.disabled = false;
       }
     };
+    wireTopSearch();
+    $("#meta-form").addEventListener("submit", event => {
+      event.preventDefault();
+      act(event.target.querySelector("button"), () => send(`/accounts/${encodeURIComponent(a.profile)}/meta`, "PUT",
+        {name: event.target.name.value.trim(), env: event.target.env.value}).then(() => ({message: "Saved."})));
+    });
+    $("#remove-account").addEventListener("click", async event => {
+      event.target.disabled = true;
+      try {
+        await send(`/accounts/${encodeURIComponent(a.profile)}?confirm=${encodeURIComponent($("#remove-confirm").value.trim())}`, "DELETE");
+        location.hash = "#/";
+      } catch (e) {
+        message($("#account-message"), e.message, true);
+        event.target.disabled = false;
+      }
+    });
     $("#toggle-enabled").addEventListener("click", event => act(event.target, () => send(`/accounts/${encodeURIComponent(a.profile)}/enabled`, "PUT", {enabled: !a.enabled})
       .then(() => ({message: a.enabled ? "Left out: the syncs skip this account until you sync it again. It stays saved." : "This account is in the syncs again."}))));
     const all = $("#retry-all"), chosen = $("#retry-chosen"), clear = $("#clear-retry");
@@ -501,7 +846,7 @@
       <span class="muted">${esc(c.type)} · ${esc(c.region)}${c.profile ? ` · ${esc(c.profile)}` : ""} · ${esc(when(c.run))}</span>
     </${c.pk ? "a" : "div"}>`;
 
-  async function changes(params) {
+  async function changesRun(params) {
     const data = await get(`/changes?${params}`);
     if (!data.ready) {
       view.innerHTML = `<header class="head"><div><h1>Changes</h1></div></header>${notReady(data)}`;
@@ -511,13 +856,13 @@
       const next = new URLSearchParams(params);
       for (const [key, value] of Object.entries(changesFor)) value ? next.set(key, value) : next.delete(key);
       if (!("offset" in changesFor)) next.delete("offset");
-      return `#/changes?${next}`;
+      return `#/changes/run?${next}`;
     };
     const run = data.runs.find(r => r.run === data.run) || {};
     const counts = data.counts, all = (counts.added || 0) + (counts.modified || 0) + (counts.removed || 0);
     const action = params.get("action") || "";
     view.innerHTML = `
-      <header class="head"><div><p class="eyebrow">Explore</p><h1>Changes</h1>
+      <a href="#/changes" class="back">‹ Changes</a><header class="head"><div><h1>One sync's changes</h1>
         <p>What each sync added, modified or removed. Open a modified one to see the fields that changed.</p></div></header>
       ${!data.runs.length ? `<div class="empty"><strong>No changes recorded yet.</strong><span>The first sync adds everything; later syncs show what changed.</span></div>` : `
       <form class="card search-form" id="changes-form">
@@ -558,7 +903,7 @@
       event.preventDefault();
       const next = new URLSearchParams();
       for (const [key, value] of new FormData(form)) if (String(value).trim()) next.set(key, String(value).trim());
-      location.hash = `#/changes?${next}`;
+      location.hash = `#/changes/run?${next}`;
     });
     form.querySelectorAll("select").forEach(select => select.addEventListener("change", () => form.requestSubmit()));
     view.querySelectorAll("[data-diff]").forEach(button => button.addEventListener("click", async () => {
@@ -603,7 +948,7 @@
     const eta = v => v == null ? "estimating" : clock(v);
     const pct = (done, total) => total ? `${Math.floor(Math.min(1, done / total) * 100)}%` : "0%";
     return `
-      <header class="head"><div><p class="eyebrow">Run</p><h1>Sync</h1>
+      <header class="head"><div><h1>Sync</h1>
         <p><span class="chip ${stopping ? "warn" : ""}">${stopping ? "Stopping" : esc(PHASES[s.phase] || s.phase)}</span>
           ${s.phase === "sign-in" ? ` Checking that ${plural(A.total || 0, "account")} can sign in, all at once.` : ""}
           ${s.follow_up ? " Downloading the types AWS lists that aws_commands.json lacked (just added)." : ""}
@@ -655,14 +1000,14 @@
     const enabled = data.accounts.filter(a => a.enabled);
     const ended = ["done", "stopped", "failed", "ended"].includes(s.phase);
     return `
-      <header class="head"><div><p class="eyebrow">Run</p><h1>Sync</h1>
+      <header class="head"><div><h1>Sync</h1>
         <p>Downloads what is new or changed in the saved accounts, then writes the database. The same as <code class="mono">python scripts/aws_inventory.py</code> in a terminal.</p></div></header>
       ${ended ? `<section class="card"><div class="card-head"><h2>Last sync</h2><span class="chip ${s.phase === "done" ? "ok" : s.phase === "stopped" ? "warn" : "bad"}">${esc(PHASES[s.phase])}</span></div>
-        ${(s.earlier || []).map(e => `<p style="margin:0">${esc(e.message || "")}${e.run ? ` <a href="#/changes?run=${encodeURIComponent(e.run)}">Its changes</a>` : ""}</p>`).join("")}
+        ${(s.earlier || []).map(e => `<p style="margin:0">${esc(e.message || "")}${e.run ? ` <a href="#/changes/run?run=${encodeURIComponent(e.run)}">Its changes</a>` : ""}</p>`).join("")}
         ${s.follow_up ? `<p class="muted" style="margin:0;font-size:13px">Then the types AWS lists that aws_commands.json lacked were added and downloaded:</p>` : ""}
         <p style="margin:0">${esc(s.message || (s.phase === "done" ? "Finished." : ""))}</p>
         <p class="muted" style="margin:0;font-size:13px">${s.finished ? `Ended ${esc(when(s.finished))}` : ""}${(s.not_ready || []).length ? ` · could not sign in: ${esc(s.not_ready.join(", "))}` : ""}${s.phase === "stopped" ? " · the database is caught up on the next sync" : ""}</p>
-        ${s.run && s.phase !== "failed" ? `<div class="actions"><a class="button" href="#/changes?run=${encodeURIComponent(s.run)}">See its changes</a><a class="button" href="#/">Overview</a></div>` : ""}
+        ${s.run && s.phase !== "failed" ? `<div class="actions"><a class="button" href="#/changes/run?run=${encodeURIComponent(s.run)}">See its changes</a><a class="button" href="#/">Accounts</a></div>` : ""}
       </section>` : ""}
       ${!data.accounts.length ? `<div class="empty"><strong>No saved accounts yet.</strong><span>Add them once in a terminal; it asks for the account numbers and regions:</span><code>python scripts/aws_inventory.py</code></div>` : `
       <form class="card" id="sync-form">
@@ -776,7 +1121,7 @@
   const busy = (button, text) => { button.disabled = true; button.dataset.text = button.textContent; button.textContent = text; };
   const idleButton = button => { button.disabled = false; button.textContent = button.dataset.text || button.textContent; };
 
-  // ------------------------------------------------------------------ compare
+  // ------------------------------------------------------------------ prod vs non-prod
 
   // The profile that differs from this one only by its environment words: nonp -> prod.
   function twin(profile, accounts, envWords) {
@@ -786,33 +1131,33 @@
   }
 
   async function comparePage() {
-    const data = await get("/compare");
-    if (!data.ready) {
-      view.innerHTML = `<header class="head"><div><h1>Compare accounts</h1></div></header>${notReady(data)}`;
-      return;
-    }
-    const option = a => `<option value="${esc(a.profile || a.account_id)}">${esc(a.profile || a.account_id)} (${esc(a.account_id)}) · ${number(a.resources)} resources</option>`;
+    const [data, home] = await Promise.all([get("/compare"), get("/home").catch(() => ({accounts: []}))]);
+    if (!data.ready) { view.innerHTML = `${topSearch()}<header class="head"><div><h1>Prod vs non-prod</h1></div></header>${notReady(data)}`; wireTopSearch(); return; }
+    const env = Object.fromEntries(home.accounts.map(a => [a.account_id, a.env]));
+    const accounts = data.accounts.map(a => ({...a, env: env[a.account_id] || ""}));
+    const nonprod = accounts.filter(a => !isProd(a.env)), prod = accounts.filter(a => isProd(a.env));
+    const option = a => `<option value="${esc(a.profile || a.account_id)}">${esc(a.profile || a.account_id)} · ${esc(a.account_id)}</option>`;
+    const group = (label, list) => list.length ? `<optgroup label="${esc(label)}">${list.map(option).join("")}</optgroup>` : "";
     view.innerHTML = `
-      <header class="head"><div><p class="eyebrow">Analyse</p><h1>Compare accounts</h1>
-        <p>Did prod get built like nonp? Pairs resources by name with the environment words read as the same (web-dev = web-mtf), then lists what is missing, extra and configured differently. It reads the database; sync both accounts first for a fresh answer.</p></div></header>
-      ${data.accounts.length < 2 ? `<div class="empty"><strong>Needs two synced accounts.</strong><span>Sync them first.</span></div>` : `
+      ${topSearch()}
+      <header class="head"><div><h1>Prod vs non-prod</h1>
+        <p>Is the same resource in both? Names are compared with the environment part ignored, so only real gaps show.</p></div></header>
+      ${accounts.length < 2 ? `<div class="empty"><strong>Needs two synced accounts.</strong><span>Sync a non-prod and a prod account first.</span></div>` : `
       <form class="card" id="compare-form">
-        <h2>New compare</h2>
-        <div class="form-grid">
-          <label>Compare from <small class="muted">the one built first, e.g. nonp</small><select name="source">${data.accounts.map(option).join("")}</select></label>
-          <label>Compare to <small class="muted">the one that should match it, e.g. prod</small><select name="target">${data.accounts.map(option).join("")}</select></label>
-          <label>Environment words in its names <small class="muted">empty: used before, or found in the names</small><input name="env_source" placeholder="e.g. dev, tst"></label>
-          <label>Environment words in its names <small class="muted">empty: used before, or found in the names</small><input name="env_target" placeholder="e.g. mtf, prod"></label>
-          <label>Only what changed in the source since <small class="muted">optional: the step you just did</small><input name="since" type="date"></label>
-          <label>Only these services <small class="muted">optional, e.g. ec2 elbv2</small><input name="services" placeholder="all services"></label>
+        <div class="compare-row">
+          <label>Non-prod account<select name="source">${group("Non-prod", nonprod)}${group("Prod", prod)}</select></label>
+          <span class="vs">vs</span>
+          <label>Prod account<select name="target">${group("Prod", prod)}${group("Non-prod", nonprod)}</select></label>
+          <button class="button primary" type="submit" id="run-compare">Compare</button>
         </div>
+        <div class="ignored"><strong>Ignored in names:</strong> ${data.env_words.map(w => `<span class="chip plain mono">${esc(w)}</span>`).join(" ")}
+          <span class="muted">so payments-stage-api-sg and payments-prod-api-sg count as the same resource. Change the list in Settings › Compare.</span></div>
         <p class="muted" id="pair-note" style="margin:0;font-size:13px"></p>
         <p id="compare-error" class="error" hidden></p>
-        <div class="actions"><button class="button primary" type="submit" id="run-compare">Compare</button></div>
       </form>`}
       <section class="card"><h2>Past compares</h2>
         ${data.reports.length ? `<div class="table-box"><table>
-          <thead><tr><th>From → to</th><th>When</th><th>Missing</th><th>Extra</th><th>Different</th><th>Not compared</th><th>Same</th></tr></thead>
+          <thead><tr><th>Non-prod → prod</th><th>When</th><th>Only in non-prod</th><th>Only in prod</th><th>Different</th><th>Not compared</th><th>Matched</th></tr></thead>
           <tbody>${data.reports.map(r => `<tr>
             <td><a href="#/compare/${encodeURIComponent(r.name)}"><strong>${esc(r.source.profile)}</strong> → <strong>${esc(r.target.profile)}</strong></a>${r.since ? `<br><span class="muted">changed since ${esc(r.since)}</span>` : ""}</td>
             <td class="muted num">${esc(when(r.compared_at))}</td>
@@ -823,33 +1168,27 @@
             <td class="num">${number(r.same)} / ${number(r.pairs)}</td></tr>`).join("")}</tbody></table></div>`
           : `<p class="muted" style="margin:0">None yet.</p>`}
       </section>`;
+    wireTopSearch();
     const form = $("#compare-form");
     if (!form) return;
-    const sourceOf = () => data.accounts.find(a => (a.profile || a.account_id) === form.source.value);
-    const targetOf = () => data.accounts.find(a => (a.profile || a.account_id) === form.target.value);
-    const fill = () => {
-      const s = sourceOf(), t = targetOf();
+    const of = value => accounts.find(a => (a.profile || a.account_id) === value);
+    const note = () => {
+      const s = of(form.source.value), t = of(form.target.value);
       const pair = s && t && data.pairs.find(p => p.source === s.account_id && p.target === t.account_id);
-      form.env_source.value = pair ? pair.words[0].join(", ") : "";
-      form.env_target.value = pair ? pair.words[1].join(", ") : "";
-      $("#pair-note").textContent = pair ? `Using the words from the last compare of this pair (${when(pair.used)}).`
-        : "The words will be read from the names; the report shows which it found, and you can change them and compare again.";
+      $("#pair-note").textContent = `Uses the data from the last sync of both accounts: ${s.profile} ${s.last_sync ? `synced ${when(s.last_sync)}` : "never synced"}, ${t.profile} ${t.last_sync ? `synced ${when(t.last_sync)}` : "never synced"}.`
+        + (pair ? ` This pair's environment words: ${pair.words[0].join(", ")} → ${pair.words[1].join(", ")}.` : "");
     };
     form.source.addEventListener("change", () => {
-      const match = twin(form.source.value, data.accounts, data.env_words);
+      const match = twin(form.source.value, accounts, data.env_words);
       if (match) form.target.value = match.profile;
-      else if (form.target.value === form.source.value) {
-        const other = data.accounts.find(a => (a.profile || a.account_id) !== form.source.value);
-        if (other) form.target.value = other.profile || other.account_id;
-      }
-      fill();
+      note();
     });
-    form.target.addEventListener("change", fill);
+    form.target.addEventListener("change", note);
     const last = data.reports[0];
-    if (last && data.accounts.some(a => a.profile === last.source.profile) && data.accounts.some(a => a.profile === last.target.profile)) {
+    if (last && of(last.source.profile) && of(last.target.profile)) {
       form.source.value = last.source.profile;
       form.target.value = last.target.profile;
-      fill();
+      note();
     } else {
       form.source.dispatchEvent(new Event("change"));
     }
@@ -864,9 +1203,7 @@
       }
       busy(button, "Comparing…");
       try {
-        const result = await send("/compare", "POST", {source: form.source.value, target: form.target.value,
-          env_source: words(form.env_source.value), env_target: words(form.env_target.value), since: form.since.value,
-          services: words(form.services.value)});
+        const result = await send("/compare", "POST", {source: form.source.value, target: form.target.value});
         location.hash = `#/compare/${encodeURIComponent(result.name)}`;
       } catch (e) {
         error.textContent = e.message;
@@ -876,9 +1213,13 @@
     });
   }
 
+  const IPISH = /(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?/;
+  const ipChanges = list => list.flatMap(d => d.changes.filter(c => !c.path.startsWith("_") && (IPISH.test(JSON.stringify(c)) || /cidr|ip/i.test(c.path)))
+    .map(c => ({d, c})));
+
   function changeLines(changes) {
     const value = v => esc(typeof v === "string" ? v : JSON.stringify(v));
-    return `<table class="diff"><thead><tr><th>Field</th><th>In the source</th><th>In the target</th></tr></thead><tbody>${changes.map(c => "only_in_source" in c
+    return `<table class="diff"><thead><tr><th>Field</th><th>Non-prod</th><th>Prod</th></tr></thead><tbody>${changes.map(c => "only_in_source" in c
       ? `<tr><td class="mono">${esc(c.path)}</td><td class="mono was">${c.only_in_source.map(value).join("<br>") || "—"}</td><td class="mono now">${c.only_in_target.map(value).join("<br>") || "—"}</td></tr>`
       : `<tr><td class="mono">${esc(c.path)}</td><td class="mono was">${value(c.source)}</td><td class="mono now">${value(c.target)}</td></tr>`).join("")}</tbody></table>`;
   }
@@ -886,64 +1227,94 @@
   async function compareReport(name, tab) {
     const {report: r} = await get(`/compare/reports/${encodeURIComponent(name)}`);
     const s = r.source, t = r.target;
-    const tabs = [["missing", `Missing in target (${r.missing.length})`], ["different", `Different (${r.different.length})`],
-      ["extra", `Extra in target (${r.extra.length})`], ["expected", `Expected differences (${r.expected.length})`],
-      ["not-compared", `Not compared (${r.not_compared.length})`]];
-    const current = tabs.some(x => x[0] === tab) ? tab : (r.missing.length || !r.different.length ? "missing" : "different");
-    const rows = {missing: r.missing, extra: r.extra, different: r.different, expected: r.expected, "not-compared": r.not_compared}[current];
-    const found = side => Object.entries(side.found_words || {});
+    const counts = await get(`/counts?${new URLSearchParams({accounts: `${s.account},${t.account}`})}`).then(d => d.counts).catch(() => ({}));
+    const ips = ipChanges(r.different).map(x => ({...x, expected: false})).concat(ipChanges(r.expected).map(x => ({...x, expected: true})));
+    const tabs = [["resources", "Resources"], ["ips", `IPs and CIDRs (${ips.length})`], ["missing", `Only in non-prod (${r.missing.length})`],
+      ["extra", `Only in prod (${r.extra.length})`], ["different", `Different (${r.different.length})`], ["not-compared", `Not compared (${r.not_compared.length})`]];
+    const current = tabs.some(x => x[0] === tab) ? tab : "resources";
     let body;
-    if (current === "missing" || current === "extra") {
+    if (current === "resources") {
+      const types = new Set([...Object.keys(counts[s.account] || {}), ...Object.keys(counts[t.account] || {}),
+        ...r.missing.map(m => m.type), ...r.extra.map(m => m.type), ...r.different.map(m => m.type)]);
+      const by = (list, type) => list.filter(m => m.type === type);
+      const names = list => list.length ? `${list.slice(0, 3).map(m => esc(m.name)).join(", ")}${list.length > 3 ? `, +${number(list.length - 3)}` : ""}` : `<span class="muted">—</span>`;
+      const rows = [...types].sort().map(type => ({type, np: (counts[s.account] || {})[type] || 0, p: (counts[t.account] || {})[type] || 0,
+        missing: by(r.missing, type), extra: by(r.extra, type), different: by(r.different, type), expected: by(r.expected, type)}))
+        .filter(x => x.np || x.p);
+      body = rows.length ? `<div class="table-box"><table><thead><tr><th>Resource type</th><th class="right">Non-prod</th><th class="right">Prod</th><th>Only in non-prod</th><th>Only in prod</th><th>Different</th></tr></thead>
+        <tbody>${rows.map(x => `<tr data-text="${esc(x.type)}"><td class="mono"><strong>${esc(x.type)}</strong></td><td class="right num">${number(x.np)}</td><td class="right num">${number(x.p)}</td>
+          <td class="bad-text">${names(x.missing)}</td><td class="warn-text">${names(x.extra)}</td>
+          <td>${x.different.length ? plural(x.different.length, "resource") : ""}${x.different.length && x.expected.length ? " · " : ""}${x.expected.length ? `<span class="muted">${number(x.expected.length)} expected</span>` : ""}${!x.different.length && !x.expected.length ? `<span class="muted">—</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted" style="margin:0">No resources in either account.</p>`;
+    } else if (current === "ips") {
+      // A rule or other object shows as its IPs and CIDRs (and port), not as JSON.
+      const one = x => {
+        if (x == null) return "";
+        if (typeof x !== "object") return esc(x);
+        const found = [...new Set(JSON.stringify(x).match(new RegExp(IPISH.source, "g")) || [])];
+        const port = x.ports ?? x.FromPort;
+        return found.length ? esc(found.join(", ")) + (port != null && port !== -1 ? ` <span class="muted">port ${esc(port)}</span>` : "") : esc(JSON.stringify(x));
+      };
+      const value = v => v == null ? "—" : Array.isArray(v) ? v.map(one).filter(Boolean).join("<br>") || "—" : one(v);
+      body = ips.length ? `<div class="table-box"><table><thead><tr><th>Paired resource</th><th>Field</th><th>Non-prod</th><th>Prod</th><th></th></tr></thead>
+        <tbody>${ips.map(({d, c, expected}) => `<tr data-text="${esc(`${d.type} ${d.name} ${c.path}`.toLowerCase())}"><td style="min-width:220px"><strong>${esc(d.name)}</strong><br><small class="muted">${esc(d.type)} · ${esc(d.region)}</small></td>
+          <td class="mono muted">${esc(c.path)}</td><td class="mono">${value("only_in_source" in c ? c.only_in_source : c.source)}</td><td class="mono">${value("only_in_target" in c ? c.only_in_target : c.target)}</td>
+          <td>${expected ? `<span class="chip plain">Expected</span>` : `<span class="chip warn">Different</span>`}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted" style="margin:0">No IP or CIDR differences in what was paired.</p>`;
+    } else if (current === "missing" || current === "extra") {
+      const rows = current === "missing" ? r.missing : r.extra;
       const [id, account] = current === "missing" ? ["source_id", s.account] : ["target_id", t.account];
-      body = rows.length ? `<div class="table-box"><table><thead><tr><th>Type</th><th>Name</th><th>Region</th><th>Id in the ${current === "missing" ? "source" : "target"}</th></tr></thead>
+      body = rows.length ? `<div class="table-box"><table><thead><tr><th>Type</th><th>Name</th><th>Region</th><th>Id</th></tr></thead>
         <tbody>${rows.map(m => `<tr data-text="${esc(`${m.type} ${m.name} ${m[id]}`.toLowerCase())}"><td class="mono">${esc(m.type)}</td><td><strong>${esc(m.name)}</strong></td><td class="muted">${esc(m.region)}</td>
           <td class="mono"><a href="${findLink(m[id], account)}">${esc(m[id])}</a></td></tr>`).join("")}</tbody></table></div>`
-        : `<p class="muted" style="margin:0">${current === "missing" ? "Nothing missing: everything in the source has its pair in the target." : "Nothing extra in the target."}</p>`;
-    } else if (current === "different" || current === "expected") {
-      body = rows.length ? rows.map(d => `<details class="change" data-text="${esc(`${d.type} ${d.name}`.toLowerCase())}">
+        : `<p class="muted" style="margin:0">${current === "missing" ? "Nothing missing: everything in non-prod is in prod too." : "Nothing in prod that non-prod lacks."}</p>`;
+    } else if (current === "different") {
+      body = r.different.length ? r.different.map(d => `<details class="change" data-text="${esc(`${d.type} ${d.name}`.toLowerCase())}">
           <summary><span class="chip">${esc(d.type)}</span><strong>${esc(d.name)}</strong><span class="muted">${esc(d.region)} · ${plural(d.changes.length, "field")}</span></summary>
           <p class="muted mono" style="margin:0 0 8px"><a href="${findLink(d.source_id, s.account)}">${esc(d.source_id)}</a> → <a href="${findLink(d.target_id, t.account)}">${esc(d.target_id)}</a></p>
-          ${changeLines(d.changes)}</details>`).join("")
-        : `<p class="muted" style="margin:0">${current === "different" ? "No differences in what was paired." : "No differences in the fields that usually differ (CIDRs, sizes, certificates)."}</p>`;
+          ${changeLines(d.changes)}</details>`).join("") : `<p class="muted" style="margin:0">No differences in what was paired.</p>`;
     } else {
-      body = rows.length ? `<div class="table-box"><table><thead><tr><th>Type</th><th>Region</th><th>Why</th><th>Source</th><th>Target</th></tr></thead>
-        <tbody>${rows.map(n => `<tr data-text="${esc(`${n.type} ${n.name || ""} ${n.why}`.toLowerCase())}"><td class="mono">${esc(n.type)}${n.name ? `<br><strong>${esc(n.name)}</strong>` : ""}</td><td class="muted">${esc(n.region)}</td>
+      body = r.not_compared.length ? `<div class="table-box"><table><thead><tr><th>Type</th><th>Region</th><th>Why</th><th>Non-prod</th><th>Prod</th></tr></thead>
+        <tbody>${r.not_compared.map(n => `<tr data-text="${esc(`${n.type} ${n.name || ""} ${n.why}`.toLowerCase())}"><td class="mono">${esc(n.type)}${n.name ? `<br><strong>${esc(n.name)}</strong>` : ""}</td><td class="muted">${esc(n.region)}</td>
           <td>${esc(n.why)}</td><td class="num">${n.source ?? ""}</td><td class="num">${n.target ?? ""}</td></tr>`).join("")}</tbody></table></div>`
         : `<p class="muted" style="margin:0">Everything was compared.</p>`;
     }
+    const found = side => Object.entries(side.found_words || {});
     view.innerHTML = `
-      <a href="#/compare" style="font-size:13px;font-weight:600">← Compare accounts</a>
+      ${topSearch()}
+      <a href="#/compare" class="back">‹ Prod vs non-prod</a>
       <header class="head">
-        <div><h1>${esc(s.profile)} → ${esc(t.profile)}</h1>
-          <p>${esc(s.account)} synced ${esc(when(s.synced))} → ${esc(t.account)} synced ${esc(when(t.synced))} · compared ${esc(when(r.compared_at))} from the ${esc(r.read_from)}${r.since ? ` · only what changed in the source since ${esc(r.since)}` : ""}</p></div>
+        <div><h1>${esc(s.profile)} <span class="muted">vs</span> ${esc(t.profile)}</h1>
+          <p>${esc(s.account)} synced ${esc(when(s.synced))} · ${esc(t.account)} synced ${esc(when(t.synced))} · compared ${esc(when(r.compared_at))}${r.since ? ` · only what changed in non-prod since ${esc(r.since)}` : ""}</p></div>
         <div class="actions"><button class="button" type="button" id="download-report">Download report</button></div>
       </header>
-      <section class="tiles" aria-label="Totals">
-        <div class="tile"><span>Paired</span><strong class="num">${number(r.pairs)}</strong><small>${number(r.same)} exactly the same</small></div>
-        <div class="tile"><span>Missing in target</span><strong class="num">${number(r.missing.length)}</strong><small>the steps not done yet</small></div>
-        <div class="tile"><span>Different</span><strong class="num">${number(r.different.length)}</strong><small>+ ${number(r.expected.length)} with expected differences</small></div>
-        <div class="tile"><span>Extra in target</span><strong class="num">${number(r.extra.length)}</strong><small>not in the source</small></div>
-        <div class="tile"><span>Not compared</span><strong class="num">${number(r.not_compared.length)}</strong><small>not counted as missing</small></div>
+      <section class="tiles five" aria-label="Totals">
+        <a class="tile link" href="#/compare/${encodeURIComponent(name)}/missing"><span>Only in non-prod</span><strong class="num bad-text">${number(r.missing.length)}</strong><small>not built in prod yet</small></a>
+        <a class="tile link" href="#/compare/${encodeURIComponent(name)}/extra"><span>Only in prod</span><strong class="num warn-text">${number(r.extra.length)}</strong><small>extra in prod</small></a>
+        <a class="tile link" href="#/compare/${encodeURIComponent(name)}/different"><span>Configured differently</span><strong class="num">${number(r.different.length)}</strong><small>paired, fields differ</small></a>
+        <a class="tile link" href="#/compare/${encodeURIComponent(name)}/ips"><span>IP and CIDR differences</span><strong class="num">${number(ips.length)}</strong><small>${number(ips.filter(x => x.expected).length)} expected</small></a>
+        <div class="tile"><span>Matched</span><strong class="num ok-text">${number(r.same)}</strong><small>of ${number(r.pairs)} paired</small></div>
       </section>
-      ${r.blind_spots.length ? `<section class="card"><h2>Blind spots: this compare cannot see these</h2>${r.blind_spots.map(b => `<div class="issue"><span class="chip warn">blind spot</span><div><strong>${esc(b)}</strong></div></div>`).join("")}</section>` : ""}
+      ${r.blind_spots.length ? `<details class="card"><summary><strong>${plural(r.blind_spots.length, "blind spot")}</strong> <span class="muted">what this compare cannot see</span></summary>
+        <ul style="margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px">${r.blind_spots.map(b => `<li>${esc(b)}</li>`).join("")}</ul></details>` : ""}
+      ${tabBar(`#/compare/${encodeURIComponent(name)}`, tabs, current)}
       <section class="card">
-        <div class="card-head"><h2>Environment words</h2><span class="muted">read as the same word on both sides</span></div>
-        <form class="form-grid" id="words-form">
+        <label class="filter"><span class="sr">Filter</span><input id="report-filter" type="search" placeholder="Filter by type or name"></label>
+        ${body}
+      </section>
+      <details class="card">
+        <summary><strong>Environment words ignored in names</strong> <span class="muted">${esc(s.env_words.join(", ") || "none")} → ${esc(t.env_words.join(", ") || "none")}</span></summary>
+        <form class="form-grid" id="words-form" style="margin-top:12px">
           ${[[s, "env_source"], [t, "env_target"]].map(([side, key]) => `<div class="words">
             <label>${esc(side.profile)} <input name="${key}" value="${esc(side.env_words.join(", "))}"></label>
-            <div class="chips">${found(side).map(([w, f]) => `<span class="chip ${side.env_words.includes(w) ? "" : "warn"}" title="e.g. ${esc(f.example)}">${esc(w)} · ${number(f.count)}${side.env_words.includes(w) ? "" : " · left out"}</span>`).join("") || `<span class="muted">no environment words found in its names</span>`}</div>
+            <div class="chips">${found(side).map(([w, f]) => `<span class="chip ${side.env_words.includes(w) ? "" : "warn"}" title="e.g. ${esc(f.example)}">${esc(w)} · ${number(f.count)}${side.env_words.includes(w) ? "" : " · not ignored"}</span>`).join("") || `<span class="muted">no environment words found in its names</span>`}</div>
           </div>`).join("")}
           <div class="actions"><button class="button" type="submit" id="compare-again">Compare again with these words</button></div>
         </form>
-        <p class="muted" style="margin:0;font-size:13px">A word marked “left out” is in some names but not used: those names show as missing or extra. Add it if that is on purpose.</p>
-        ${(r.suffixes || []).length ? `<p style="margin:10px 0 0;font-size:13px"><strong>Suffixes read as the same:</strong> ${r.suffixes.map(x => `<span class="chip plain" title="the only difference in ${number(x.names)} names">${esc(x.source)} → ${esc(x.target)} · ${number(x.names)}</span>`).join(" ")} <span class="muted">random suffixes (an EKS cluster's) learnt from names that are otherwise the same; set pair_suffixes to false in aws_compare.json to turn this off.</span></p>` : ""}
+        <p class="muted" style="margin:0;font-size:13px">Found automatically from the names. A word marked “not ignored” is in some names but was not read as an environment word; those names show as only in one side.</p>
         <p id="compare-error" class="error" hidden></p>
-      </section>
-      ${tabBar(`#/compare/${encodeURIComponent(name)}`, tabs, current)}
-      <section class="card">
-        ${rows.length > 8 ? `<label class="filter"><span class="sr">Filter</span><input id="report-filter" type="search" placeholder="Filter by type or name"></label>` : ""}
-        ${body}
-      </section>`;
+      </details>`;
+    wireTopSearch();
     $("#download-report").addEventListener("click", () => download(name, JSON.stringify(r, null, 2)));
     const filter = $("#report-filter");
     if (filter) filter.addEventListener("input", () => {
@@ -976,7 +1347,7 @@
     }
     const shared = new Set([...(data.last.shared || []), ...data.shared_accounts]);
     view.innerHTML = `
-      <header class="head"><div><p class="eyebrow">Analyse</p><h1>Projects</h1>
+      <header class="head"><div><h1>Projects</h1>
         <p>Everything a project uses: its accounts (by keyword), what the shared-services accounts run for it, its EKS clusters, how traffic gets in and out hop by hop, and how its DNS is answered. It reads the database and makes no AWS calls.</p></div></header>
       <form class="card" id="project-form">
         <h2>Map a project</h2>
@@ -1279,7 +1650,7 @@
   ];
 
   async function settingsPage() {
-    const data = await get("/settings");
+    const [data, login] = await Promise.all([get("/settings"), get("/login").catch(() => ({settings: {}}))]);
     const st = data.settings, db = data.database;
     const field = ([key, label, kind, help]) => {
       const value = st[key];
@@ -1292,7 +1663,7 @@
       return `<label class="${kind === "bool" ? "setting check" : "setting"}" data-kind="${kind}">${kind === "bool" ? input : ""}<span><strong>${esc(label)}</strong>${help ? `<small class="muted">${esc(help)}</small>` : ""}</span>${kind === "bool" ? "" : input}</label>`;
     };
     view.innerHTML = `
-      <header class="head"><div><p class="eyebrow">Analyse</p><h1>Settings</h1>
+      <header class="head"><div><h1>Settings</h1>
         <p>The inventory script's settings, saved in aws_accounts.json through <code class="mono">aws_inventory.py config</code>; a terminal run uses them too.</p></div></header>
       <div class="grid">
         <section class="card"><h2>Database</h2>
@@ -1308,6 +1679,16 @@
           ${Object.entries(data.files).map(([name, path]) => `<div class="link-row"><strong class="mono">${esc(name)}</strong><span class="muted mono" style="overflow-wrap:anywhere">${esc(path)}</span></div>`).join("")}
         </section>
       </div>
+      <section class="card"><h2>Log in to all</h2>
+        <p class="muted" style="margin:0">Your aws_login.py, on this computer. Log in to all runs it for every account that is not left out, one after another, then closes the browser tabs those logins opened, after the last one.
+          It calls <code class="mono">login_all(profiles)</code> if the script has it, else the function named here (default: <code class="mono">login</code>, <code class="mono">login_profile</code>, <code class="mono">sso_login</code> or <code class="mono">main</code>) once per profile, else runs <code class="mono">python aws_login.py &lt;profile&gt;</code>.
+          Tabs it returns are closed at the end, then its own <code class="mono">close_tabs()</code>, <code class="mono">close_all()</code>, <code class="mono">cleanup()</code> or <code class="mono">close()</code> runs.</p>
+        <form class="form-grid three" id="login-form">
+          <label class="wide">Path of aws_login.py<input name="script" value="${esc(login.settings.script || "")}" placeholder="/Users/you/tools/aws_login.py"></label>
+          <label>Function <small class="muted">optional</small><input name="function" value="${esc(login.settings.function || "")}" placeholder="login"></label>
+          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.message || login.state)}` : ""}</span></div>
+        </form>
+      </section>
       <form class="settings" id="settings-form">
         ${SETTING_GROUPS.map(([title, fields]) => `<section class="card"><h2>${esc(title)}</h2>${fields.map(field).join("")}</section>`).join("")}
         <div class="save-bar"><span id="settings-message" class="muted" role="status"></span><button class="button primary" type="submit" id="save-settings" disabled>Save changes</button></div>
@@ -1323,6 +1704,18 @@
           <p class="muted" style="margin:0;font-size:13px">Change these in aws_compare.json and aws_project.json.</p>
         </section>
       </div>`;
+    $("#login-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const f = event.target, box = $("#login-message");
+      try {
+        await send("/login/settings", "PUT", {script: f.script.value.trim(), function: f.function.value.trim()});
+        box.className = "muted";
+        box.textContent = "Saved.";
+      } catch (e) {
+        box.className = "error-text";
+        box.textContent = e.message;
+      }
+    });
     const form = $("#settings-form"), save = $("#save-settings"), message = $("#settings-message");
     const read = el => {
       const kind = el.closest("[data-kind]").dataset.kind;
@@ -1383,38 +1776,39 @@
   async function route() {
     const [path, query] = (location.hash.replace(/^#/, "") || "/").split("?");
     const parts = path.split("/").filter(Boolean);
-    const page = parts[0] || "overview";
-    const nav = page === "resource" ? "search" : page;
+    const page = parts[0] || "home";
+    const nav = page === "accounts" ? (parts[1] ? "home" : "accounts-list") : ({resource: "search", sync: "home"}[page] || page);
     document.querySelectorAll("[data-nav]").forEach(link => {
       if (link.dataset.nav === nav) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
-    const titles = {search: "Search", resource: "Resource", accounts: "Accounts & permissions", changes: "Changes", sync: "Sync",
-      compare: "Compare accounts", projects: "Projects", settings: "Settings"};
     document.title = "AWS Inventory";
     stopPolling();
     const params = new URLSearchParams(query || "");
     try {
-      if (page === "overview") await overview();
-      else if (page === "search") await search(params);
+      if (page === "home") await homePage();
+      else if (page === "search") await searchPage(params);
       else if (page === "resource" && parts[1]) await resource(parts[1], parts[2]);
       else if (page === "accounts" && parts[1]) await accountPage(decodeURIComponent(parts[1]));
       else if (page === "accounts") await accounts(params);
-      else if (page === "changes") await changes(params);
+      else if (page === "changes" && parts[1] === "run") await changesRun(params);
+      else if (page === "changes") await changesPage(params);
       else if (page === "sync") await syncPage(params);
       else if (page === "compare" && parts[1]) await compareReport(decodeURIComponent(parts[1]), parts[2]);
       else if (page === "compare") await comparePage();
+      else if (page === "subnets") await subnetsPage(params);
       else if (page === "projects" && parts[1]) await projectReport(decodeURIComponent(parts[1]), parts[2]);
       else if (page === "projects") await projectsPage();
       else if (page === "settings") await settingsPage();
-      else await overview();
+      else await homePage();
     } catch (error) {
       failed(error);
     }
     view.focus({preventScroll: true});
-    window.scrollTo(0, 0);
+    if (!params.get("ip")) window.scrollTo(0, 0);
   }
 
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => { route(); railStatus(); });
   route();
+  railStatus();
 })();

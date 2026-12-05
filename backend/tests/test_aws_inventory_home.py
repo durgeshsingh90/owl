@@ -1,0 +1,228 @@
+"""AWS Inventory, the redesigned screens: accounts and sync, best-match search, the changes feed,
+the subnet map, prod vs non-prod counts and Log in to all. Synthetic data only."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from main import app
+
+from tests.test_aws_inventory import SCRIPTS, sg, write_account  # noqa: F401 — puts scripts/ on sys.path
+import aws_db  # noqa: E402
+import aws_inventory as inv  # noqa: E402
+
+API = "/api/aws-inventory"
+NONP, PROD = "111111111111", "222222222222"
+RUN1, RUN2 = "20261101T080000Z", "20261103T041200Z"
+
+LOGIN_SCRIPT = """
+import json, pathlib
+log = pathlib.Path(__file__).with_name("calls.jsonl")
+class Tab:
+    def __init__(self, name): self.name = name
+    def close(self):
+        with log.open("a") as f: f.write(json.dumps(["close", self.name]) + "\\n")
+def login(profile):
+    with log.open("a") as f: f.write(json.dumps(["login", profile]) + "\\n")
+    if profile == "broken-prod":
+        raise RuntimeError("SSO timed out")
+    return Tab(profile)
+"""
+
+
+class HomeScreensTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.out = self.root / "inventory"
+        self.env = patch.dict(os.environ, {"OWL_DB_PATH": str(self.root / "owl.db"), "OWL_CONFIG_DIR": str(self.root / "config"),
+                                           "OWL_AWS_SCRIPTS_DIR": str(self.root)})
+        self.env.start()
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {"regions": ["us-east-1"]}, "accounts": {
+            "payments-nonp": {"account_id": NONP, "regions": ["us-east-1"], "avg_seconds": 100},
+            "payments-prod": {"account_id": PROD, "regions": ["us-east-1", "us-east-2"], "avg_seconds": 200}}})
+        (self.root / "aws_commands.json").write_text((SCRIPTS / "aws_commands.json").read_text())
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def build(self):
+        def net(account, profile, base, extra=()):
+            vpc = {"VpcId": f"vpc-{base}", "CidrBlock": f"10.{base}.0.0/16", "Tags": [{"Key": "Name", "Value": f"{profile}-vpc"}]}
+            subnet_a = {"SubnetId": f"subnet-{base}a", "VpcId": f"vpc-{base}", "CidrBlock": f"10.{base}.14.0/24",
+                        "AvailabilityZone": "us-east-1a", "AvailableIpAddressCount": 248, "Tags": [{"Key": "Name", "Value": "private-app-1a"}]}
+            subnet_b = {"SubnetId": f"subnet-{base}b", "VpcId": f"vpc-{base}", "CidrBlock": f"10.{base}.15.0/24",
+                        "AvailabilityZone": "us-east-1b", "MapPublicIpOnLaunch": True, "Tags": [{"Key": "Name", "Value": "public-1b"}]}
+            instance = {"InstanceId": f"i-{base}", "VpcId": f"vpc-{base}", "SubnetId": f"subnet-{base}a",
+                        "PrivateIpAddress": f"10.{base}.14.37", "Tags": [{"Key": "Name", "Value": "payments-api-1"}]}
+            eni = {"NetworkInterfaceId": f"eni-{base}1", "VpcId": f"vpc-{base}", "SubnetId": f"subnet-{base}a",
+                   "PrivateIpAddress": f"10.{base}.14.37", "PrivateIpAddresses": [{"PrivateIpAddress": f"10.{base}.14.37"}],
+                   "Attachment": {"InstanceId": f"i-{base}"}, "Description": "Primary network interface"}
+            alb = {"NetworkInterfaceId": f"eni-{base}2", "VpcId": f"vpc-{base}", "SubnetId": f"subnet-{base}a",
+                   "PrivateIpAddresses": [{"PrivateIpAddress": f"10.{base}.14.112"}], "Description": "ELB app/internal-alb/50dc6c495c0c9188"}
+            items = [("us-east-1", "ec2/vpcs", f"vpc-{base}", vpc), ("us-east-1", "ec2/subnets", f"subnet-{base}a", subnet_a),
+                     ("us-east-1", "ec2/subnets", f"subnet-{base}b", subnet_b), ("us-east-1", "ec2/instances", f"i-{base}", instance),
+                     ("us-east-1", "ec2/network_interfaces", f"eni-{base}1", eni), ("us-east-1", "ec2/network_interfaces", f"eni-{base}2", alb),
+                     ("us-east-1", "ec2/security_groups", f"sg-{base}", sg(f"sg-{base}", "payments-api-sg", 443, f"10.{base}.14.0/24"))]
+            write_account(self.out, account, profile, list(items) + list(extra), changelog=[
+                {"run": RUN1, "region": "us-east-1", "type": "ec2/instances", "id": f"i-{base}", "action": "added"},
+                {"run": RUN2, "region": "us-east-1", "type": "ec2/security_groups", "id": f"sg-{base}", "action": "modified"},
+                {"run": RUN2, "region": "us-east-1", "type": "ec2/network_interfaces", "id": f"eni-{base}2", "action": "added"}])
+        net(NONP, "payments-nonp", 30)
+        net(PROD, "payments-prod", 20, [("us-east-1", "ec2/vpc_endpoints", "vpce-1", {"VpcEndpointId": "vpce-1", "VpcId": "vpc-20"})])
+        summary = {"run": RUN2, "started": "2026-11-03T04:12:00Z", "finished": "2026-11-03T04:19:02Z", "seconds": 422, "stopped": False,
+                   "totals": {"added": 2, "modified": 2, "removed": 0},
+                   "accounts": {"payments-nonp": {"connectivity": {"status": "ok"}, "seconds": 95},
+                                "payments-prod": {"connectivity": {"status": "expired"}, "seconds": 210}}}
+        aws_db.update(self.out / "inventory.db", self.out, run=summary, quiet=True)
+
+    def test_home_lists_accounts_with_commands_times_and_new_changes(self):
+        self.build()
+        with TestClient(app) as client:
+            body = client.get(f"{API}/home").json()
+        self.assertTrue(body["ready"])
+        rows = {r["profile"]: r for r in body["accounts"]}
+        self.assertEqual(rows["payments-prod"]["env"], "prod")
+        self.assertEqual(rows["payments-nonp"]["env"], "stage")
+        self.assertTrue(rows["payments-prod"]["prod"])
+        # Two regions plus global for prod: more list commands than nonp's one region.
+        self.assertGreater(rows["payments-prod"]["commands"], rows["payments-nonp"]["commands"])
+        self.assertGreater(rows["payments-nonp"]["commands"], 0)
+        # The first time, the newest sync's changes are new: two per account.
+        self.assertEqual(rows["payments-nonp"]["new"], 2)
+        self.assertEqual(body["totals"]["new"], 4)
+        self.assertEqual(body["totals"]["seconds_each_summed"], 300)
+        self.assertEqual(body["totals"]["prod"], 1)
+        self.assertTrue(rows["payments-prod"]["needs_login"])
+        self.assertFalse(rows["payments-nonp"]["needs_login"])
+        self.assertEqual(body["totals"]["needs_login"], ["payments-prod"])
+
+    def test_home_without_a_database_still_lists_saved_accounts(self):
+        with TestClient(app) as client:
+            body = client.get(f"{API}/home").json()
+        self.assertFalse(body["ready"])
+        self.assertEqual([r["profile"] for r in body["accounts"]], ["payments-nonp", "payments-prod"])
+
+    def test_changes_feed_and_mark_seen(self):
+        self.build()
+        with TestClient(app) as client:
+            feed = client.get(f"{API}/changes/feed?days=3650").json()
+            self.assertEqual(feed["new"], 4)
+            self.assertEqual([(g["run"], g["new"]) for g in feed["groups"]][:2], [(RUN2, True), (RUN2, True)])
+            self.assertEqual(feed["groups"][-1]["run"], RUN1)
+            self.assertFalse(feed["groups"][-1]["new"])
+            group = next(g for g in feed["groups"] if g["run"] == RUN2 and g["account_id"] == PROD)
+            self.assertEqual((group["added"], group["modified"], group["removed"]), (1, 1, 0))
+            self.assertEqual(group["seconds"], 210)
+            self.assertEqual(group["items"][0]["action"], "added")
+            only = client.get(f"{API}/changes/feed?days=3650&only_new=true&account={NONP}").json()
+            self.assertEqual({g["account_id"] for g in only["groups"]}, {NONP})
+            self.assertEqual(client.post(f"{API}/changes/seen", json={"account": NONP}).json()["new"], 2)
+            accounts = {a["profile"]: a["new"] for a in client.get(f"{API}/changes/feed").json()["accounts"]}
+            self.assertEqual(accounts, {"payments-nonp": 0, "payments-prod": 2})
+            self.assertEqual(client.post(f"{API}/changes/seen", json={}).json()["new"], 0)
+
+    def test_best_match_for_an_ip(self):
+        self.build()
+        with TestClient(app) as client:
+            body = client.get(f"{API}/search/best?q=10.20.14.37").json()
+            self.assertTrue(body["is_ip"])
+            best = body["best"]
+            self.assertIn(best["type"], ("ec2/network_interfaces", "ec2/instances"))
+            self.assertEqual(best["account_id"], PROD)
+            self.assertEqual(best["subnet"]["cidr"], "10.20.14.0/24")
+            self.assertEqual(best["vpc"]["cidr"], "10.20.0.0/16")
+            whys = {(h["type"], h["why"]) for h in body["hits"]}
+            self.assertIn(("ec2/subnets", "IP in CIDR"), whys)
+            self.assertIn(("ec2/security_groups", "IP in CIDR"), whys)
+            kinds = dict(body["kinds"])
+            self.assertGreaterEqual(kinds.get("Subnets", 0), 1)
+            prod_only = client.get(f"{API}/search/best?q=10.20.14.37&scope=nonprod").json()
+            self.assertEqual(prod_only["hits"], [])
+            named = client.get(f"{API}/search/best?q=payments-api-1").json()
+            self.assertEqual(named["best"]["why"], "Exact name")
+
+    def test_subnet_map_and_lookup(self):
+        self.build()
+        with TestClient(app) as client:
+            body = client.get(f"{API}/subnets?account=payments-prod").json()
+            self.assertEqual(body["vpc"], "vpc-20")
+            subnets = {s["name"]: s for s in body["subnets"]}
+            app_subnet = subnets["private-app-1a"]
+            self.assertEqual(app_subnet["usable"], 251)
+            self.assertEqual(app_subnet["used"], 3)  # 251 usable, 248 free
+            self.assertEqual([(i["ip"], i["what"], i["category"]) for i in app_subnet["ips"]],
+                             [("10.20.14.37", "payments-api-1", "ec2"), ("10.20.14.112", "internal-alb", "lb")])
+            self.assertEqual(subnets["public-1b"]["kind"], "public")
+            found = client.get(f"{API}/subnets/lookup?ip=10.20.15.88").json()["matches"]
+            self.assertEqual([(m["name"], m["used_by"]) for m in found], [("public-1b", [])])
+            used = client.get(f"{API}/subnets/lookup?ip=10.30.14.37").json()["matches"][0]
+            self.assertEqual(used["used_by"][0]["what"], "payments-api-1")
+            self.assertEqual(client.get(f"{API}/subnets/lookup?ip=nope").status_code, 400)
+
+    def test_counts_by_type(self):
+        self.build()
+        with TestClient(app) as client:
+            counts = client.get(f"{API}/counts?accounts=payments-nonp,payments-prod").json()["counts"]
+            self.assertEqual(counts["payments-prod"]["ec2/vpc_endpoints"], 1)
+            self.assertNotIn("ec2/vpc_endpoints", counts["payments-nonp"])
+            self.assertEqual(client.get(f"{API}/counts?accounts=nobody").status_code, 404)
+
+    def test_add_rename_and_remove_an_account(self):
+        for name in ("aws_inventory.py", "aws_db.py"):
+            (self.root / name).write_text((SCRIPTS / name).read_text())
+        with TestClient(app) as client:
+            bad = client.post(f"{API}/accounts", json={"profile": "x; rm -rf /"})
+            self.assertEqual(bad.status_code, 400)
+            self.assertEqual(client.post(f"{API}/accounts", json={"profile": "ok", "env": "qa"}).status_code, 400)
+            with patch("app.api.aws_inventory.script") as script:
+                script.return_value.stdout = "data-dev                                  not checked\n"
+                added = client.post(f"{API}/accounts", json={"profile": "data-dev", "name": "Data dev", "env": "dev",
+                                                              "regions": ["us-east-1"]}).json()
+                self.assertEqual(script.call_args.args, ("aws_inventory.py", "add", "data-dev", "--regions", "us-east-1"))
+            self.assertTrue(added["ok"])
+            ui = json.loads((self.out / "_owl" / "ui.json").read_text())
+            self.assertEqual(ui["accounts"]["data-dev"], {"name": "Data dev", "env": "dev"})
+            changed = client.put(f"{API}/accounts/payments-nonp/meta", json={"name": "Payments stage", "env": "stage"}).json()
+            self.assertEqual((changed["name"], changed["env"]), ("Payments stage", "stage"))
+            self.assertEqual(client.delete(f"{API}/accounts/payments-nonp").status_code, 400)
+            gone = client.delete(f"{API}/accounts/payments-nonp?confirm=payments-nonp")
+            self.assertEqual(gone.status_code, 200, gone.text)
+            self.assertNotIn("payments-nonp", json.loads((self.root / "aws_accounts.json").read_text())["accounts"])
+
+    def test_log_in_to_all_closes_the_tabs_at_the_end(self):
+        script = self.root / "tools" / "aws_login.py"
+        script.parent.mkdir()
+        script.write_text(LOGIN_SCRIPT)
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {
+            "a-dev": {}, "broken-prod": {}, "c-stage": {}, "off": {"enabled": False}}})
+        with TestClient(app) as client:
+            self.assertEqual(client.post(f"{API}/login", json={}).status_code, 400)  # no script set yet
+            self.assertEqual(client.put(f"{API}/login/settings", json={"script": str(self.root / "nope.py")}).status_code, 400)
+            client.put(f"{API}/login/settings", json={"script": str(script)})
+            started = client.post(f"{API}/login", json={}).json()
+            self.assertEqual(started["profiles"], ["a-dev", "broken-prod", "c-stage"])
+            for _ in range(100):
+                status = client.get(f"{API}/login").json()
+                if status.get("state") in ("done", "failed"):
+                    break
+                time.sleep(0.1)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual({p: s["status"] for p, s in status["profiles"].items()},
+                         {"a-dev": "ok", "broken-prod": "failed", "c-stage": "ok"})
+        self.assertIn("SSO timed out", status["profiles"]["broken-prod"]["message"])
+        calls = [json.loads(l) for l in (script.parent / "calls.jsonl").read_text().splitlines()]
+        # Every login first, then the tabs closed, last opened first.
+        self.assertEqual(calls, [["login", "a-dev"], ["login", "broken-prod"], ["login", "c-stage"],
+                                 ["close", "c-stage"], ["close", "a-dev"]])
+
+
+if __name__ == "__main__":
+    unittest.main()
