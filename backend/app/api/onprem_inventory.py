@@ -2,7 +2,7 @@
 first), browse it, see its history. The path keeps its first name, /api/onprem-inventory."""
 
 from app.onprem import store
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -41,6 +41,11 @@ def batch_files(value: Batch):
 @router.get("/services")
 def list_services():
     return {"services": store.services()}
+
+
+@router.get("/search")
+def search(q: str = Query("", max_length=200)):
+    return {"query": q, "results": store.search(q)}
 
 
 @router.post("/preview")
@@ -162,6 +167,52 @@ def put_location(slug: str, value: Location):
     except ValueError as error:
         raise HTTPException(400, str(error))
     return store.service(slug)
+
+
+@router.get("/services/{slug}/documents")
+def list_documents(slug: str):
+    if store.service(slug) is None:
+        raise HTTPException(404, "Service not found.")
+    return {"documents": store.documents(slug)}
+
+
+@router.post("/services/{slug}/documents")
+async def add_document(slug: str, request: Request, filename: str = Query(..., min_length=1, max_length=300),
+                       note: str = Query("", max_length=500)):
+    """The PDF itself is the request body (Content-Type: application/pdf), so no form library is needed."""
+    raw = await request.body()
+    try:
+        return store.add_document(slug, filename, raw, note)
+    except LookupError as error:
+        raise HTTPException(404, str(error))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+
+
+@router.get("/documents/{doc_id}")
+def open_document(doc_id: int, download: bool = False):
+    path, filename = store.document_file(doc_id)
+    if path is None:
+        raise HTTPException(404, "The PDF is missing.")
+    return FileResponse(path, filename=filename, media_type="application/pdf",
+                        content_disposition_type="attachment" if download else "inline")
+
+
+@router.delete("/documents/{doc_id}")
+def remove_document(doc_id: int):
+    if not store.delete_document(doc_id):
+        raise HTTPException(404, "Document not found.")
+    return {"ok": True}
+
+
+class Match(BaseModel):
+    filenames: list[str] = Field(default_factory=list, max_length=200)
+    pending: list[list[str]] = Field(default_factory=list, max_length=200)  # [slug, source_file] of JSONs being uploaded
+
+
+@router.post("/documents/match")
+def match_documents(value: Match):
+    return {"matches": store.match_documents(value.filenames, [tuple(p[:2]) for p in value.pending if len(p) >= 2])}
 
 
 @router.delete("/services/{slug}")

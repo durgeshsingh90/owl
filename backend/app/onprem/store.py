@@ -48,7 +48,20 @@ CREATE TABLE IF NOT EXISTS version_changes (
     new TEXT
 );
 CREATE INDEX IF NOT EXISTS version_changes_version ON version_changes (version_id);
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY,
+    service_id INTEGER NOT NULL REFERENCES services (id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_service ON documents (service_id);
 """
+
+MAX_PDF_BYTES = 50 * 1024 * 1024
 
 MAX_BYTES = 5 * 1024 * 1024
 
@@ -321,13 +334,15 @@ def save_many(files, note=""):
 def services():
     with connection() as db:
         rows = db.execute(
-            "SELECT s.*, v.version, v.uploaded_at, v.content, (SELECT COUNT(*) FROM versions WHERE service_id = s.id) AS versions "
+            "SELECT s.*, v.version, v.uploaded_at, v.content, (SELECT COUNT(*) FROM versions WHERE service_id = s.id) AS versions, "
+            "(SELECT COUNT(*) FROM documents WHERE service_id = s.id) AS document_count "
             "FROM services s LEFT JOIN versions v ON v.service_id = s.id AND v.version = "
             "(SELECT MAX(version) FROM versions WHERE service_id = s.id) ORDER BY s.name").fetchall()
     out, names = [], aws_names() if any(r["platform"] == "aws" for r in rows) else {}
     for r in rows:
         content = json.loads(r["content"]) if r["content"] else {}
         out.append({"slug": r["slug"], "name": r["name"], **placed(r, names), "version": r["version"], "uploaded_at": r["uploaded_at"],
+                    "documents": r["document_count"],
                     "versions": r["versions"], "environments": sorted((content.get("environments") or {}).keys()),
                     "source_file": content.get("source_file", "")})
     return out
@@ -343,6 +358,7 @@ def service(slug):
             "SELECT id, version, filename, sha256, note, added, removed, changed, uploaded_at FROM versions "
             "WHERE service_id = ? ORDER BY version DESC", (s["id"],))]
     return {"slug": s["slug"], "name": s["name"], **placed(s, aws_names() if s["platform"] == "aws" else {}),
+            "documents": documents(s["slug"]),
             "data": json.loads(current["content"]) if current else {},
             "version": current["version"] if current else 0, "uploaded_at": current["uploaded_at"] if current else None,
             "versions": versions}
@@ -415,6 +431,117 @@ def set_location(slug, site, zone, platform="onprem", account="", region=""):
 def delete_service(slug):
     with connection() as db:
         return db.execute("DELETE FROM services WHERE slug = ?", (slug,)).rowcount > 0
+
+
+# ---------------------------------------------------------------------------- search
+
+def search(q, limit=50):
+    """Services whose name, id, location, PDF names or any value of the latest JSON hold every word of q.
+    Each with up to three of the values that matched (path = value), the first one first."""
+    words = [w.lower() for w in str(q or "").split() if w]
+    if not words:
+        return []
+    with connection() as db:
+        rows = db.execute("SELECT s.*, v.content FROM services s LEFT JOIN versions v ON v.service_id = s.id AND v.version = "
+                          "(SELECT MAX(version) FROM versions WHERE service_id = s.id)").fetchall()
+        docs = {}
+        for r in db.execute("SELECT service_id, filename FROM documents"):
+            docs.setdefault(r["service_id"], []).append(r["filename"])
+    names = aws_names() if any(r["platform"] == "aws" for r in rows) else {}
+    out = []
+    for r in rows:
+        fields = [("name", r["name"]), ("id", r["slug"]), ("location", label_of(r, names))]
+        fields += [("pdf", d) for d in docs.get(r["id"], [])]
+        fields += [(path, value) for path, value in diff.flatten(json.loads(r["content"]) if r["content"] else {}, "")]
+        text = " ".join(f"{p} {v}" for p, v in fields).lower()
+        if not all(w in text for w in words):
+            continue
+        hits = [f"{p} = {v}" for p, v in fields if any(w in f"{p} {v}".lower() for w in words)]
+        exact = any(str(v).lower() == " ".join(words) for _, v in fields)
+        out.append({"slug": r["slug"], "name": r["name"], "matches": hits[:3], "more": max(0, len(hits) - 3), "exact": exact})
+    out.sort(key=lambda x: (not x["exact"], x["name"].lower()))
+    return out[:limit]
+
+
+# ---------------------------------------------------------------------------- documents (PDFs)
+
+def pdf_key(name):
+    """A PDF's name, compared loosely: lower case, no path, no browser copy suffix such as ' (5)'."""
+    stem = Path(str(name or "")).name.lower()
+    stem = re.sub(r"\.pdf$", "", stem)
+    stem = re.sub(r"\s*\(\d+\)$", "", stem)
+    return re.sub(r"[^a-z0-9]+", "", stem)
+
+
+def add_document(slug, filename, raw: bytes, note=""):
+    """Keeps a PDF (a TAD, say) with a service: saved next to its JSON copies, listed on its page.
+    The same file uploaded again is not kept twice."""
+    if not raw.startswith(b"%PDF-"):
+        raise ValueError(f"{filename} is not a PDF.")
+    if len(raw) > MAX_PDF_BYTES:
+        raise ValueError(f"{filename} is larger than {MAX_PDF_BYTES // 1024 // 1024} MB.")
+    sha = hashlib.sha256(raw).hexdigest()
+    name = Path(filename).name[:200] or "document.pdf"
+    with connection() as db:
+        s = db.execute("SELECT id FROM services WHERE slug = ?", (slug,)).fetchone()
+        if s is None:
+            raise LookupError("Service not found.")
+        same = db.execute("SELECT * FROM documents WHERE service_id = ? AND sha256 = ?", (s["id"], sha)).fetchone()
+        if same:
+            return {**document_row(same), "duplicate": True}
+        stamp = now()
+        folder = copies_folder() / slug / "documents"
+        folder.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^A-Za-z0-9._() -]+", "_", name)
+        path = folder / f"{stamp.replace(':', '').replace('-', '')}_{sha[:8]}_{safe}"
+        if path.suffix.lower() != ".pdf":
+            path = path.with_name(path.name + ".pdf")
+        path.write_bytes(raw)
+        doc_id = db.execute("INSERT INTO documents (service_id, filename, path, sha256, bytes, note, uploaded_at) VALUES (?,?,?,?,?,?,?)",
+                            (s["id"], name, str(path), sha, len(raw), note.strip()[:500], stamp)).lastrowid
+        return {**document_row(db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()), "duplicate": False}
+
+
+def document_row(r):
+    return {"id": r["id"], "filename": r["filename"], "bytes": r["bytes"], "note": r["note"], "uploaded_at": r["uploaded_at"],
+            "sha256": r["sha256"]}
+
+
+def documents(slug):
+    with connection() as db:
+        rows = db.execute("SELECT d.* FROM documents d JOIN services s ON s.id = d.service_id WHERE s.slug = ? "
+                          "ORDER BY d.uploaded_at DESC, d.id DESC", (slug,)).fetchall()
+    return [document_row(r) for r in rows]
+
+
+def document_file(doc_id):
+    with connection() as db:
+        r = db.execute("SELECT path, filename FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if r is None or not Path(r["path"]).exists():
+        return None, None
+    return Path(r["path"]), r["filename"]
+
+
+def delete_document(doc_id):
+    """Takes the PDF off the service's page; the file itself stays on disk, like old JSON copies."""
+    with connection() as db:
+        return db.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount > 0
+
+
+def match_documents(filenames, pending=()):
+    """For each PDF name, the service it belongs to: the one whose JSON names it as source_file
+    (the latest version, or a file being uploaded with it: pending = [(slug, source_file)])."""
+    known = {}
+    for slug, source in pending:
+        if source:
+            known.setdefault(pdf_key(source), slug)
+    with connection() as db:
+        for r in db.execute("SELECT s.slug, v.content FROM services s JOIN versions v ON v.service_id = s.id "
+                            "AND v.version = (SELECT MAX(version) FROM versions WHERE service_id = s.id)"):
+            source = (json.loads(r["content"]) or {}).get("source_file")
+            if source:
+                known.setdefault(pdf_key(source), r["slug"])
+    return {name: known.get(pdf_key(name)) for name in filenames}
 
 
 def env_values(slug, env):

@@ -216,6 +216,43 @@ class OnpremInventoryTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"{API}/services/ces").json()["platform"], "aws")
         self.assertIn("aws_accounts", self.client.get(f"{API}/locations").json())
 
+    def test_pdf_documents(self):
+        gw = {"application": "Example Gateway (APIGW)", "source_file": "api-gateway-tad (5).pdf", "environments": {"prod": {"ip": "192.0.2.2"}}}
+        self.client.post(f"{API}/upload", json=body(gw))
+        pdf = b"%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+        self.assertEqual(self.client.post(f"{API}/services/apigw/documents?filename=x.pdf", content=b"not a pdf").status_code, 400)
+        self.assertEqual(self.client.post(f"{API}/services/nope/documents?filename=x.pdf", content=pdf).status_code, 404)
+        doc = self.client.post(f"{API}/services/apigw/documents?filename=api-gateway-tad.pdf&note=TAD", content=pdf,
+                               headers={"Content-Type": "application/pdf"}).json()
+        self.assertFalse(doc["duplicate"])
+        again = self.client.post(f"{API}/services/apigw/documents?filename=copy.pdf", content=pdf).json()
+        self.assertEqual((again["id"], again["duplicate"]), (doc["id"], True))
+        service = self.client.get(f"{API}/services/apigw").json()
+        self.assertEqual([(d["filename"], d["note"]) for d in service["documents"]], [("api-gateway-tad.pdf", "TAD")])
+        self.assertEqual(self.client.get(f"{API}/services").json()["services"][0]["documents"], 1)
+        opened = self.client.get(f"{API}/documents/{doc['id']}")
+        self.assertEqual(opened.headers["content-type"], "application/pdf")
+        self.assertTrue(opened.headers["content-disposition"].startswith("inline"))
+        self.assertEqual(opened.content, pdf)
+        self.assertTrue(self.client.get(f"{API}/documents/{doc['id']}?download=true").headers["content-disposition"].startswith("attachment"))
+        # PDF names find their service: from its JSON's source_file, or a JSON uploaded with them.
+        matches = self.client.post(f"{API}/documents/match", json={"filenames": ["API-Gateway-TAD.pdf", "das-tad.pdf", "other.pdf"],
+                                                                   "pending": [["das", "DAS-TAD (1).pdf"]]}).json()["matches"]
+        self.assertEqual(matches, {"API-Gateway-TAD.pdf": "apigw", "das-tad.pdf": "das", "other.pdf": None})
+        self.assertEqual(self.client.delete(f"{API}/documents/{doc['id']}").status_code, 200)
+        self.assertEqual(self.client.get(f"{API}/services/apigw/documents").json()["documents"], [])
+
+    def test_search_any_value(self):
+        self.client.post(f"{API}/upload", json=body(SAMPLE))
+        gw = {"application": "Example Gateway (APIGW)", "environments": {"prod": {"fqdn": "gw.example.test", "ips": ["192.0.2.77"]}}}
+        self.client.post(f"{API}/upload", json=body(gw))
+        found = self.client.get(f"{API}/search?q=192.0.2.77").json()["results"]
+        self.assertEqual([r["slug"] for r in found], ["apigw"])
+        self.assertIn("environments.prod.ips[] = 192.0.2.77", found[0]["matches"])
+        self.assertEqual([r["slug"] for r in self.client.get(f"{API}/search?q=gateway prod").json()["results"]], ["apigw"])
+        self.assertEqual(self.client.get(f"{API}/search?q=nothing-like-this").json()["results"], [])
+        self.assertEqual(self.client.get(f"{API}/search?q=").json()["results"], [])
+
     def test_delete_needs_confirmation(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))
         self.assertEqual(self.client.delete(f"{API}/services/eas").status_code, 400)

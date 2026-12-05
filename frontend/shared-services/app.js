@@ -24,6 +24,14 @@
     if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : Array.isArray(data.detail) ? data.detail.map(d => d.msg).join("\n") : `${r.status} ${r.statusText}`);
     return data;
   }
+  // A file as the request body (PDFs), the backend's message on failure.
+  async function upload(path, file) {
+    const r = await fetch(API + path, {method: "POST", headers: {"Content-Type": file.type || "application/pdf"}, body: file});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : `${r.status} ${r.statusText}`);
+    return data;
+  }
+  const PDF_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
   const showError = (box, e) => { box.innerHTML = `<div class="error" role="alert">${esc(e.message)}</div>`; };
 
   // Copy buttons: any element with data-copy copies its text (one click, no selection needed).
@@ -81,15 +89,16 @@
     const order = s => !s.location ? 2 : s.platform === "aws" ? 1 : 0;
     const locs = [...new Map(services.map(s => [s.location || "No location set", order(s)])).entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
     view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>Shared services on-prem (DAS, AKMS, API Gateway, …) and in AWS, from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
-        <div class="actions"><a class="button primary" href="#/upload">Upload JSON</a></div></div>
+        <div class="actions"><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div></div>
       ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "AWS", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
         ${o === 2 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc.replace(/^AWS › /, ""))}</h3>`}
         <div class="grid">${services.filter(s => (s.location || "No location set") === loc).map(s => `<a class="card" href="#/service/${encodeURIComponent(s.slug)}" style="text-decoration:none;color:inherit">
           <div class="card-head"><span class="mono muted">${esc(s.slug)}</span>${chip([`Version ${s.version}`, ""])}</div>
           <h2>${esc(s.name)}</h2>
           <div class="chips">${envSort(s.environments).map(e => `<span class="${envClass(e)} env-mini">${esc(ENV_LABEL[e] || e)}</span>`).join("")}</div>
-          <small class="muted">Uploaded ${esc(when(s.uploaded_at))} · ${s.versions} upload${s.versions === 1 ? "" : "s"}${s.source_file ? " · from " + esc(s.source_file) : ""}</small></a>`).join("")}</div></section>`).join("")
-        : `<div class="empty"><strong>No services yet.</strong><span>Upload a service's JSON, for example the DCaaS Attestation Service file.</span><a class="button primary" href="#/upload">Upload JSON</a></div>`}
+          <small class="muted">Uploaded ${esc(when(s.uploaded_at))} · ${s.versions} upload${s.versions === 1 ? "" : "s"}${s.documents ? ` · ${s.documents} PDF${s.documents === 1 ? "" : "s"}` : ""}${s.source_file ? " · from " + esc(s.source_file) : ""}</small>
+          ${s.location ? "" : `<span class="assign">Assign location ›</span>`}</a>`).join("")}</div></section>`).join("")
+        : `<div class="empty"><strong>No services yet.</strong><span>Upload a service's JSON, for example the DCaaS Attestation Service file.</span><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div>`}
       ${uploads.length ? `<section class="card"><h2>Recent uploads</h2><div class="table-box"><table><thead><tr><th>Uploaded</th><th>Service</th><th>Version</th><th>What changed</th><th>File</th><th>Note</th></tr></thead><tbody>
         ${uploads.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.uploaded_at))}</td><td><a href="#/service/${encodeURIComponent(u.slug)}?tab=history&v=${u.version}">${esc(u.name)}</a></td>
           <td>v${u.version}</td><td>${u.version === 1 ? "First upload" : esc(countsText(u))}</td><td class="mono">${esc(u.filename)}</td><td>${esc(u.note)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
@@ -97,17 +106,17 @@
 
   // One or many files: each is previewed (new, changed, identical, or an error) before anything is saved.
   async function uploadPage(params) {
-    view.innerHTML = `<div class="head"><div><h1>Upload JSON</h1><p>Drop one file or all of them at once. Each file is matched to its service by its application name, so OWL tells you whether it is new, unchanged, or exactly what changed, before anything is saved.</p></div></div>
+    view.innerHTML = `<div class="head"><div><h1>Upload</h1><p>Drop JSON files and their PDFs (TADs) together, or either alone. Each JSON is matched to its service by its application name, so OWL tells you whether it is new, unchanged, or exactly what changed; each PDF goes to the service whose JSON names it as its source file. Nothing is saved until you press Save.</p></div></div>
       <section class="card"><form id="pick" class="form">
-        <label class="drop" id="drop"><strong>Choose or drop JSON files</strong><span class="muted">One file per service, each with an "application" name and an "environments" object. A file for an existing service becomes its next version.</span>
-          <input type="file" name="file" accept=".json,application/json" multiple required></label>
+        <label class="drop" id="drop"><strong>Choose or drop JSON and PDF files</strong><span class="muted">One JSON per service, each with an "application" name and an "environments" object. A JSON for an existing service becomes its next version; a PDF is kept with its service and opens from its page.</span>
+          <input type="file" name="file" accept=".json,application/json,.pdf,application/pdf" multiple required></label>
         <div class="form-row">
           <label class="field">New services are<select name="platform"><option value="">Read from each file (AWS when it names an AWS account or region)</option><option value="onprem">On-prem</option><option value="aws">AWS</option></select></label>
           <label class="field">Note for these versions (optional)<input type="text" name="note" placeholder="Where the values come from, e.g. TADs approved 5 Dec"></label>
         </div>
       </form><div id="result"></div></section>`;
     const box = $("#result");
-    let pending = [], previews = [];
+    let pending = [], previews = [], pdfs = [], services = [];
 
     const headline = p => p.status === "new" ? `${chip(["New service", "ok"])} version 1`
       : p.status === "identical" ? `${chip(["Identical", "plain"])} same as v${p.current_version}`
@@ -116,25 +125,35 @@
     function show() {
       const ok = previews.filter(p => p.ok), bad = previews.filter(p => !p.ok);
       const saving = ok.filter(p => p.status !== "identical");
-      const one = previews.length === 1;
-      box.innerHTML = `${bad.length ? `<div class="error" role="alert">${bad.length} of ${previews.length} file${previews.length === 1 ? "" : "s"} can't be saved and ${bad.length === 1 ? "is" : "are"} left out. Fix ${bad.length === 1 ? "it" : "them"} and upload again; the others can be saved now.</div>` : ""}
-        <div class="table-box"><table><thead><tr><th>Save</th><th>File</th><th>Service</th><th>Platform</th><th>Result</th><th>Environments</th></tr></thead><tbody>
+      const one = previews.length === 1 && !pdfs.length;
+      // Services a PDF can go to: those already here and new ones in this upload.
+      const targets = [...services.map(s => [s.slug, s.name]), ...ok.filter(p => p.status === "new").map(p => [p.slug, `${p.name} (new)`])];
+      box.innerHTML = `${bad.length ? `<div class="error" role="alert">${bad.length} of ${previews.length} JSON file${previews.length === 1 ? "" : "s"} can't be saved and ${bad.length === 1 ? "is" : "are"} left out. Fix ${bad.length === 1 ? "it" : "them"} and upload again; the others can be saved now.</div>` : ""}
+        ${previews.length ? `<div class="table-box"><table><thead><tr><th>Save</th><th>File</th><th>Service</th><th>Platform</th><th>Result</th><th>Environments</th></tr></thead><tbody>
         ${previews.map((p, i) => `<tr><td><input type="checkbox" data-i="${i}" aria-label="Save ${esc(p.filename)}"${p.ok && p.status !== "identical" ? " checked" : " disabled"}></td>
           <td class="mono">${esc(p.filename)}</td><td>${p.slug ? `<strong>${esc(p.name || p.slug)}</strong> <small class="muted mono">${esc(p.slug)}</small>` : "—"}</td>
           <td>${p.ok ? `<span class="plat plat-${esc(p.platform)}">${p.platform === "aws" ? "AWS" : "On-prem"}</span>${p.status === "new" ? "" : ' <small class="muted">as before</small>'}` : ""}</td>
           <td>${p.ok ? headline(p) : `${chip(["Error", "bad"])} ${esc(p.error)}`}</td>
           <td>${p.ok ? envSort(p.environments).map(e => esc(ENV_LABEL[e] || e)).join(", ") : ""}</td></tr>`).join("")}</tbody></table></div>
-        ${ok.filter(p => p.changes.length).map(p => `<details${one && p.status === "changed" ? " open" : ""}><summary class="link-button" style="text-decoration:none">${esc(p.name)}: ${p.status === "new" ? `${p.counts.added} values` : esc(countsText(p.counts))}</summary>${changesTable(p.changes)}</details>`).join("")}
-        ${saving.length ? `<div class="actions"><button type="button" class="button primary" id="save"></button><button type="button" class="button" id="cancel">Cancel</button></div>`
+        ${ok.filter(p => p.changes.length).map(p => `<details${one && p.status === "changed" ? " open" : ""}><summary class="link-button" style="text-decoration:none">${esc(p.name)}: ${p.status === "new" ? `${p.counts.added} values` : esc(countsText(p.counts))}</summary>${changesTable(p.changes)}</details>`).join("")}` : ""}
+        ${pdfs.length ? `<h3 style="margin:8px 0 0;font-size:15px">PDFs</h3><div class="table-box"><table><thead><tr><th>PDF</th><th>Keep with</th><th></th></tr></thead><tbody>
+          ${pdfs.map((d, i) => `<tr><td class="mono">${PDF_ICON} ${esc(d.file.name)} <small class="muted">${esc((d.file.size / 1048576).toFixed(1))} MB</small></td>
+            <td><select data-pdf="${i}" aria-label="Service for ${esc(d.file.name)}"><option value="">Don't keep</option>${targets.map(([slug, name]) => `<option value="${esc(slug)}"${slug === d.slug ? " selected" : ""}>${esc(name)}</option>`).join("")}</select></td>
+            <td><small class="muted">${d.auto ? "Its JSON names this file" : "Choose its service"}</small></td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${saving.length || pdfs.length ? `<div class="actions"><button type="button" class="button primary" id="save"></button><button type="button" class="button" id="cancel">Cancel</button></div>`
           : `<p class="muted">${bad.length ? "" : "Nothing to save: every file is identical to the current version."}</p>`}
         <div id="save-error"></div>`;
       const boxes = [...box.querySelectorAll("input[data-i]")];
+      box.querySelectorAll("[data-pdf]").forEach(sel => sel.addEventListener("change", () => { pdfs[+sel.dataset.pdf].slug = sel.value; label(); }));
       const save = $("#save");
       const label = () => {
-        const n = boxes.filter(b => b.checked).length;
+        const n = boxes.filter(b => b.checked).length, k = pdfs.filter(d => d.slug).length;
         if (!save) return;
-        save.disabled = !n;
-        save.textContent = one && saving.length ? `Save as version ${saving[0].current_version + 1}` : `Save ${n} service${n === 1 ? "" : "s"}`;
+        save.disabled = !n && !k;
+        const parts = [];
+        if (n) parts.push(one && saving.length ? `Save as version ${saving[0].current_version + 1}` : `Save ${n} service${n === 1 ? "" : "s"}`);
+        if (k) parts.push(`${n ? "keep" : "Keep"} ${k} PDF${k === 1 ? "" : "s"}`);
+        save.textContent = parts.join(" and ") || "Nothing chosen";
       };
       boxes.forEach(b => b.addEventListener("change", label));
       label();
@@ -142,13 +161,20 @@
         const chosen = boxes.filter(b => b.checked).map(b => pending[Number(b.dataset.i)]);
         save.disabled = true;
         try {
-          const {files} = await call("/upload-batch", "POST", {files: chosen, note: $("#pick").note.value, platform: $("#pick").platform.value});
-          const saved = files.filter(f => f.saved);
-          if (saved.length === 1) { location.hash = `#/service/${encodeURIComponent(saved[0].slug)}`; return; }
-          box.innerHTML = `<div class="hint" style="color:var(--text)">${chip(["Saved", "ok"])} ${saved.length} service${saved.length === 1 ? "" : "s"}.</div>
-            <div class="table-box"><table><thead><tr><th>Service</th><th>Version</th><th>From</th></tr></thead><tbody>
-            ${saved.map(f => `<tr><td><a href="#/service/${encodeURIComponent(f.slug)}">${esc(f.name)}</a></td><td>v${f.version}</td><td class="mono">${esc(f.filename)}</td></tr>`).join("")}</tbody></table></div>
+          const saved = chosen.length ? (await call("/upload-batch", "POST", {files: chosen, note: $("#pick").note.value, platform: $("#pick").platform.value})).files.filter(f => f.saved) : [];
+          const kept = [];
+          for (const d of pdfs.filter(x => x.slug)) {
+            const r = await upload(`/services/${encodeURIComponent(d.slug)}/documents?${new URLSearchParams({filename: d.file.name, note: $("#pick").note.value})}`, d.file);
+            kept.push({...r, slug: d.slug});
+          }
+          const slugs = [...new Set([...saved.map(f => f.slug), ...kept.map(k => k.slug)])];
+          if (slugs.length === 1) { location.hash = `#/service/${encodeURIComponent(slugs[0])}`; return; }
+          box.innerHTML = `<div class="hint" style="color:var(--text)">${chip(["Saved", "ok"])} ${saved.length} service${saved.length === 1 ? "" : "s"}${kept.length ? ` and ${kept.length} PDF${kept.length === 1 ? "" : "s"}` : ""}.</div>
+            <div class="table-box"><table><thead><tr><th>Service</th><th>Saved</th></tr></thead><tbody>
+            ${slugs.map(slug => `<tr><td><a href="#/service/${encodeURIComponent(slug)}">${esc((saved.find(f => f.slug === slug) || services.find(s => s.slug === slug) || {name: slug}).name)}</a></td>
+              <td>${[...saved.filter(f => f.slug === slug).map(f => `v${f.version} from ${esc(f.filename)}`), ...kept.filter(k => k.slug === slug).map(k => `${esc(k.filename)}${k.duplicate ? " (already there)" : ""}`)].join("<br>")}</td></tr>`).join("")}</tbody></table></div>
             <div class="actions"><a class="button primary" href="#/">All services</a></div>`;
+          railStatus();
         } catch (e) { showError($("#save-error"), e); label(); }
       });
       const cancel = $("#cancel");
@@ -156,12 +182,20 @@
     }
 
     async function pick(list) {
-      const files = [...list].filter(f => /\.json$/i.test(f.name) || f.type === "application/json");
-      if (!files.length) { showError(box, new Error("Choose .json files.")); return; }
+      const all = [...list];
+      const jsons = all.filter(f => /\.json$/i.test(f.name) || f.type === "application/json");
+      const pdfFiles = all.filter(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+      if (!jsons.length && !pdfFiles.length) { showError(box, new Error("Choose .json or .pdf files.")); return; }
       box.innerHTML = '<p class="muted">Checking…</p>';
       try {
-        pending = await Promise.all(files.map(async f => ({filename: f.name, text: await f.text()})));
-        previews = (await call("/preview-batch", "POST", {files: pending, platform: $("#pick").platform.value})).files;
+        pending = await Promise.all(jsons.map(async f => ({filename: f.name, text: await f.text()})));
+        previews = pending.length ? (await call("/preview-batch", "POST", {files: pending, platform: $("#pick").platform.value})).files : [];
+        services = (await call("/services")).services;
+        // A PDF goes to the service whose JSON names it as source_file (in this upload, or already saved).
+        const sources = previews.map((p, i) => { let src = ""; try { src = JSON.parse(pending[i].text).source_file || ""; } catch { /* not JSON */ } return [p.slug || "", src]; })
+          .filter(([slug]) => slug);
+        const {matches} = pdfFiles.length ? await call("/documents/match", "POST", {filenames: pdfFiles.map(f => f.name), pending: sources}) : {matches: {}};
+        pdfs = pdfFiles.map(file => ({file, slug: matches[file.name] || "", auto: Boolean(matches[file.name])}));
         show();
       } catch (e) { showError(box, e); }
     }
@@ -181,6 +215,24 @@
     const env = envs.includes(params.get("env")) ? params.get("env") : envs[0];
     const link = extra => `#/service/${encodeURIComponent(slug)}?` + new URLSearchParams(extra).toString();
     const others = Object.entries(s.data).filter(([k]) => !["application", "source_file", "environments"].includes(k));
+    const openLoc = params.get("loc") === "1" || !s.location;
+    const pdfKey = n => String(n || "").toLowerCase().replace(/^.*[\\/]/, "").replace(/\.pdf$/, "").replace(/\s*\(\d+\)$/, "").replace(/[^a-z0-9]+/g, "");
+    const sourceDoc = s.data.source_file ? s.documents.find(d => pdfKey(d.filename) === pdfKey(s.data.source_file)) : null;
+    const size = b => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+    const locationCard = `
+        <section class="card" id="loc-card"${openLoc ? "" : " hidden"}><div class="card-head"><h2>Platform and location</h2><button type="button" class="link-button" id="loc-close">Close</button></div><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the account and region it lives in.</p>
+          <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
+            <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"], ["aws", "AWS"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
+            <div id="loc-onprem"${s.platform === "aws" ? " hidden" : ""} style="display:flex;flex-direction:column;gap:14px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
+              ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.platform !== "aws" && s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}</div>
+            <div id="loc-aws" class="form-row"${s.platform === "aws" ? "" : " hidden"}>
+              <label class="field">AWS account<input type="text" name="account" list="aws-accounts" class="mono" value="${esc(s.account || "")}" placeholder="12-digit account number">
+                <datalist id="aws-accounts">${awsAccounts.map(a => `<option value="${esc(a.account_id)}">${esc(a.profile || "")}</option>`).join("")}</datalist></label>
+              <label class="field">Region<input type="text" name="region" list="aws-regions" class="mono" value="${esc(s.region || "")}" placeholder="us-east-1">
+                <datalist id="aws-regions">${[...new Set(awsAccounts.flatMap(a => a.regions))].map(r => `<option value="${esc(r)}">`).join("")}</datalist></label>
+            </div>
+            <div class="actions"><button class="button" type="submit">Save</button><span id="loc-msg"></span></div></form></section>
+`;
     let body = "";
     if (tab === "env" && env) {
       // Top-level sections keyed by environment (firewall_targets.mtf, dns_entries.mtf_ksc) shown with this environment.
@@ -209,31 +261,50 @@
     } else {
       body = `<section class="card"><div class="card-head"><h2>Current JSON (v${s.version})</h2><div class="actions">${copyBtn(JSON.stringify(s.data, null, 2), "the JSON", "Copy JSON")}<a href="${API}/services/${encodeURIComponent(slug)}/versions/${s.version}/download">Download</a></div></div>
         <pre class="json">${esc(JSON.stringify(s.data, null, 2))}</pre></section>
-        <section class="card"><h2>Platform and location</h2><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the account and region it lives in.</p>
-          <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
-            <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"], ["aws", "AWS"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
-            <div id="loc-onprem"${s.platform === "aws" ? " hidden" : ""} style="display:flex;flex-direction:column;gap:14px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
-              ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.platform !== "aws" && s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}</div>
-            <div id="loc-aws" class="form-row"${s.platform === "aws" ? "" : " hidden"}>
-              <label class="field">AWS account<input type="text" name="account" list="aws-accounts" class="mono" value="${esc(s.account || "")}" placeholder="12-digit account number">
-                <datalist id="aws-accounts">${awsAccounts.map(a => `<option value="${esc(a.account_id)}">${esc(a.profile || "")}</option>`).join("")}</datalist></label>
-              <label class="field">Region<input type="text" name="region" list="aws-regions" class="mono" value="${esc(s.region || "")}" placeholder="us-east-1">
-                <datalist id="aws-regions">${[...new Set(awsAccounts.flatMap(a => a.regions))].map(r => `<option value="${esc(r)}">`).join("")}</datalist></label>
-            </div>
-            <div class="actions"><button class="button" type="submit">Save</button><span id="loc-msg"></span></div></form></section>
         <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from Shared Services. The JSON copies on disk stay.</p>
           <div class="actions"><input type="text" id="confirm" placeholder="Type ${esc(slug)}" aria-label="Type the service id to confirm" style="max-width:220px"><button class="button danger" id="delete" type="button">Delete</button></div><div id="del-error"></div></details>`;
     }
     view.innerHTML = `<a class="back" href="#/">‹ All services</a>
       <div class="head"><div><p class="mono" style="margin:0 0 4px">${esc(slug)}${copyBtn(slug, "the service id")}</p><h1>${esc(s.name)}</h1>
-        <p>${s.location ? `<strong>${esc(s.location)}</strong> · ` : ""}Version ${s.version} · uploaded ${esc(when(s.uploaded_at))}${s.data.source_file ? " · from " + esc(s.data.source_file) : ""}</p></div>
-</div>
+        <p><span class="plat plat-${esc(s.platform)}">${esc(s.platform_label)}</span> ${s.location ? `<strong>${esc(s.location.replace(/^AWS › /, ""))}</strong>` : `<span class="chip warn">Location not set</span>`}
+          <button type="button" class="link-button" id="loc-open">${s.location ? "Change location" : "Assign location"}</button>
+          · Version ${s.version} · uploaded ${esc(when(s.uploaded_at))}${s.data.source_file ? ` · from ${sourceDoc ? `<a href="${API}/documents/${sourceDoc.id}" target="_blank" rel="noopener">${esc(s.data.source_file)}</a>` : esc(s.data.source_file)}` : ""}</p></div>
+      </div>
+      ${locationCard}
+      <section class="docs" aria-label="Documents">
+        <strong>Documents</strong>
+        ${s.documents.map(d => `<span class="doc"><a href="${API}/documents/${d.id}" target="_blank" rel="noopener" title="${esc(d.note || d.filename)} · ${esc(size(d.bytes))} · added ${esc(when(d.uploaded_at))}">${PDF_ICON}<span>${esc(d.filename)}</span></a><button type="button" class="doc-x" data-doc-remove="${d.id}" aria-label="Remove ${esc(d.filename)}" title="Remove from this service">×</button></span>`).join("")
+          || '<span class="muted">No PDF yet.</span>'}
+        <label class="button small attach">Attach PDF<input type="file" id="attach" accept=".pdf,application/pdf" multiple hidden></label>
+        <span id="doc-msg"></span>
+      </section>
       <nav class="tabs" role="tablist">${envs.map(e => `<a role="tab" href="${link({env: e})}" aria-selected="${tab === "env" && e === env}">${esc(ENV_LABEL[e] || e)}</a>`).join("")}
         <a role="tab" href="${link({tab: "history"})}" aria-selected="${tab === "history"}">History · ${s.versions.length}</a>
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings</a></nav>
       ${body}`;
     const focus = view.querySelector(".timeline li.focus");
     if (focus) setTimeout(() => focus.scrollIntoView({block: "start", behavior: "smooth"}), 50);
+    const locCard = $("#loc-card");
+    $("#loc-open").addEventListener("click", () => { locCard.hidden = false; locCard.scrollIntoView({block: "nearest"}); });
+    $("#loc-close").addEventListener("click", () => { locCard.hidden = true; });
+    $("#attach").addEventListener("change", async event => {
+      const box = $("#doc-msg");
+      try {
+        const added = [];
+        for (const file of event.target.files) {
+          if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") throw new Error(`${file.name} is not a PDF.`);
+          added.push(await upload(`/services/${encodeURIComponent(slug)}/documents?${new URLSearchParams({filename: file.name})}`, file));
+        }
+        await servicePage(slug, params);
+        const dup = added.filter(d => d.duplicate).length;
+        $("#doc-msg").innerHTML = `<span class="chip ok">Added ${added.length - dup}</span>${dup ? ` <span class="muted">${dup} already here</span>` : ""}`;
+      } catch (e) { showError(box, e); }
+    });
+    view.querySelectorAll("[data-doc-remove]").forEach(b => b.addEventListener("click", async () => {
+      if (!confirm("Remove this PDF from the service? The file stays on disk.")) return;
+      try { await call(`/documents/${b.dataset.docRemove}`, "DELETE"); await servicePage(slug, params); }
+      catch (e) { showError($("#doc-msg"), e); }
+    }));
     const loc = $("#loc");
     if (loc) loc.querySelectorAll("input[data-site]").forEach(el => el.addEventListener("change", () => {
       if (el.checked) loc.querySelectorAll("input[data-site]").forEach(o => { if (o.dataset.site !== el.dataset.site) o.checked = false; });
@@ -253,7 +324,12 @@
         if (sites.length > 1) { $("#loc-msg").innerHTML = '<span class="chip warn">Pick zones of one site only</span>'; return; }
         body = {platform: "onprem", site: sites[0] || "", zone: ticked.map(el => el.value).join(",")};
       }
-      try { await call(`/services/${encodeURIComponent(slug)}/location`, "PUT", body); $("#loc-msg").innerHTML = '<span class="chip ok">Saved</span>'; railStatus(); }
+      try {
+        await call(`/services/${encodeURIComponent(slug)}/location`, "PUT", body);
+        railStatus();
+        await servicePage(slug, new URLSearchParams([...params].filter(([k]) => k !== "loc")));
+        $("#doc-msg").innerHTML = '<span class="chip ok">Location saved</span>';
+      }
       catch (err) { showError($("#loc-msg"), err); }
     });
     const del = $("#delete");
@@ -276,32 +352,79 @@
       else await servicesPage();
     } catch (e) { view.innerHTML = `<div class="error" role="alert">Could not load this page: ${esc(e.message)}. Check that OWL's backend is running.</div>`; }
   }
-  // The rail lists every service, grouped by location, so any of them is one click away.
+  // The rail lists every service in folders that fold: platform (On-prem, AWS), then site or account.
+  // Folded folders are remembered in this browser. Its search box finds a service by any value it holds.
   function markRail() {
     const parts = location.hash.replace(/^#/, "").split("?")[0].split("/").filter(Boolean);
     const current = parts[0] === "service" ? decodeURIComponent(parts[1] || "") : "";
-    document.querySelectorAll("#rail-services a").forEach(a => a.dataset.slug === current ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    document.querySelectorAll("#rail-services a[data-slug]").forEach(a => a.dataset.slug === current ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   }
+  const FOLD_KEY = "shared-services:folded";
+  const folded = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]")); } catch { return new Set(); } };
+  const setFolded = set => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...set])); } catch { /* storage off */ } };
+  // "API Gateway (APIGW)" reads as "API Gateway" with APIGW as its code.
+  const nameParts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
+  const railItem = (s, extra = "") => {
+    const [title, code] = nameParts(s.name);
+    const zones = !s.location ? [] : s.platform === "aws" ? [s.region].filter(Boolean) : s.location.split(" › ")[1].split(" / ");
+    return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
+      <span class="svc-name">${esc(title)}</span>
+      <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span>${extra}</a>`;
+  };
+  let railServices = [];
+  function drawRail() {
+    const closed = folded();
+    const platformOf = s => !s.location ? "none" : s.platform === "aws" ? "aws" : "onprem";
+    const placeOf = s => s.platform === "aws" ? (s.account_name || s.account || "Account not set") : s.location.split(" › ")[0];
+    const platforms = [["onprem", "On-prem"], ["aws", "AWS"], ["none", "Location not set"]];
+    const folder = (key, summary, count, inner, cls) => `<details class="${cls}" data-fold="${esc(key)}"${closed.has(key) ? "" : " open"}>
+      <summary><span class="chev" aria-hidden="true"></span><span class="grow">${esc(summary)}</span><span class="count">${count}</span></summary>${inner}</details>`;
+    $("#rail-services").innerHTML = platforms.map(([p, label]) => {
+      const list = railServices.filter(s => platformOf(s) === p).sort((a, b) => a.name.localeCompare(b.name));
+      if (!list.length) return "";
+      if (p === "none") return folder(p, label, list.length, list.map(s => railItem(s)).join(""), "rail-platform");
+      const places = [...new Set(list.map(placeOf))].sort();
+      return folder(p, label, list.length, places.map(place => {
+        const here = list.filter(s => placeOf(s) === place);
+        return folder(`${p}:${place}`, place, here.length, here.map(s => railItem(s)).join(""), "rail-place");
+      }).join(""), "rail-platform");
+    }).join("");
+    $("#rail-services").querySelectorAll("details[data-fold]").forEach(d => d.addEventListener("toggle", event => {
+      event.stopPropagation();
+      const set = folded();
+      d.open ? set.delete(d.dataset.fold) : set.add(d.dataset.fold);
+      setFolded(set);
+    }));
+    markRail();
+  }
+  let railTimer = null;
+  async function railSearch() {
+    const q = $("#rail-q").value.trim();
+    if (!q) { drawRail(); return; }
+    try {
+      const {results} = await call(`/search?${new URLSearchParams({q})}`);
+      if ($("#rail-q").value.trim() !== q) return;  // typed on meanwhile
+      const by = Object.fromEntries(railServices.map(s => [s.slug, s]));
+      const terms = q.split(/\s+/).filter(Boolean);
+      $("#rail-services").innerHTML = results.length ? `<p class="rail-sub">${results.length} match${results.length === 1 ? "" : "es"}</p>` + results.map(r =>
+        railItem(by[r.slug] || {slug: r.slug, name: r.name, location: ""},
+          `<span class="svc-hits">${r.matches.map(m => `<span>${hl(m, terms)}</span>`).join("")}${r.more ? `<span class="muted">+${r.more} more</span>` : ""}</span>`)).join("")
+        : `<p class="rail-sub">Nothing matches “${esc(q)}”.</p>`;
+      markRail();
+    } catch { /* keep the list as it is */ }
+  }
+  const hl = (text, terms) => {
+    let html = esc(text);
+    for (const t of terms) html = html.replace(new RegExp(esc(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), m => `<mark>${m}</mark>`);
+    return html;
+  };
   const railStatus = () => call("/services").then(({services}) => {
     $("#rail-status").textContent = `${services.length} service${services.length === 1 ? "" : "s"}`;
-    // Grouped by platform and place: "On-prem · US Traditional", "AWS · shared-network-prod".
-    const groupOf = s => !s.location ? [9, "Location not set"] : s.platform === "aws"
-      ? [1, `AWS · ${s.account_name || s.account || "account not set"}`] : [0, `On-prem · ${s.location.split(" › ")[0]}`];
-    const groups = {}, rank = {};
-    services.forEach(s => { const [r, g] = groupOf(s); rank[g] = r; (groups[g] ||= []).push(s); });
-    // "API Gateway (APIGW)" reads as "API Gateway" with APIGW as its code.
-    const parts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
-    $("#rail-services").innerHTML = Object.entries(groups).sort(([a], [b]) => rank[a] - rank[b] || a.localeCompare(b))
-      .map(([site, list]) => `<div class="rail-site"><p class="rail-sub"><span>${esc(site)}</span><span class="count">${list.length}</span></p>
-        ${list.sort((a, b) => a.name.localeCompare(b.name)).map(s => {
-          const [title, code] = parts(s.name);
-          const zones = !s.location ? [] : s.platform === "aws" ? [s.region].filter(Boolean) : s.location.split(" › ")[1].split(" / ");
-          return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
-            <span class="svc-name">${esc(title)}</span>
-            <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span></a>`;
-        }).join("")}</div>`).join("");
-    markRail();
+    railServices = services;
+    if ($("#rail-q").value.trim()) railSearch(); else drawRail();
   }).catch(() => {});
+  $("#rail-q").addEventListener("input", () => { clearTimeout(railTimer); railTimer = setTimeout(railSearch, 200); });
+  $("#rail-q").addEventListener("keydown", event => { if (event.key === "Escape") { event.target.value = ""; drawRail(); } });
   window.addEventListener("hashchange", () => { route(); railStatus(); window.scrollTo(0, 0); });
   route();
   railStatus();

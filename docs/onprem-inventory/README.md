@@ -40,3 +40,14 @@ on-prem and AWS shared services the same way: versioned JSON uploads, diffs, his
   A re-upload never moves a service.
 - BMC Helix lists both, grouped On-prem / AWS; ticking an AWS one ticks the project's AWS cloud.
 - The API path (`/api/onprem-inventory`), the database and the copies folder keep their names, so nothing moved.
+- **Location**: the service page shows it under the name with **Change location** (or **Assign location** when it
+  has none; the editor then opens by itself). On-prem: site and zones; AWS: account and region.
+- **PDFs** (TADs and the like): attach them on a service's page, or drop them with the JSONs on the upload page; a PDF
+  whose name matches a JSON's `source_file` (case, spaces and a browser's " (5)" ignored) goes to that service, others
+  are chosen from a list. They open in a new tab (`GET /documents/{id}`, inline; `?download=true` to save). Kept under
+  `data/onprem-inventory/<slug>/documents/`; removing one takes it off the page and leaves the file. The same file twice
+  is kept once. API: `GET|POST /services/{slug}/documents` (POST body is the PDF), `DELETE /documents/{id}`,
+  `POST /documents/match`.
+- **Rail**: On-prem / AWS / Location not set fold open and shut (remembered in the browser), each with its sites or
+  accounts inside. Its search box finds services by any value (name, id, location, PDF name, any JSON value) and shows
+  what matched: `GET /search?q=`.
