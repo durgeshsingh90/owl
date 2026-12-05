@@ -2,7 +2,7 @@
 
 Design canvas: https://claude.ai/artifact/Wz66h11fAS4L2xUkM9yCRQ (artboards 1–5 plus these notes).
 Status: **built (Dec 2026).** Screens approved and developed; backend additions in `backend/app/api/aws_inventory_home.py`,
-the login runner in `scripts/aws_login_all.py`, tests in `backend/tests/test_aws_inventory_home.py`.
+tests in `backend/tests/test_aws_inventory_home.py`.
 
 ## Ground rules
 
@@ -117,11 +117,10 @@ New backend:
 - The app's own state (display names, environments, seen changes, login script path) is in the inventory folder,
   `_owl/ui.json`; the last login's progress in `_owl/login.json` (and `login.log`). Both are git-ignored with the inventory.
 - First use of Changes: the newest sync of each account counts as new, everything before as seen.
-- Log in to all: `scripts/aws_login_all.py --script <aws_login.py> -- <profiles>`. It calls `login_all(profiles)` if the
-  script has it, else `login(profile)` (or `login_profile`, `sso_login`, `main`, or the function set in Settings) once per
-  profile, else runs `python aws_login.py <profile>`. Anything a login returns that has `.close()` (a browser tab or page)
-  is closed after the last login, last opened first; then the script's own `close_tabs()`, `close_all()`, `cleanup()` or
-  `close()` runs. One failed login does not stop the others.
+- Log in to all runs the user's aws_login.py once, the way he runs it from a command prompt: `python "<path>"` (or the
+  command set in Settings), from the script's folder. On Windows it opens in its own console window, so anything it prints
+  or asks for shows there; elsewhere its output goes to `_owl/login.log`. Exit code 0 marks every maintained account as
+  logged in at that time; anything else shows the last output line. The script itself does the logging in.
 - Commands per account: list commands the next sync runs, worked out like `account_plan` in aws_inventory.py from
   `type_status` (no-permission types skipped, empty types wait for the sweep); child types and detail calls are not counted.
 - Old pages kept: one sync's change table (`#/changes/run`), live sync progress (`#/sync`), permissions (`#/accounts`),

@@ -22,17 +22,10 @@ NONP, PROD = "111111111111", "222222222222"
 RUN1, RUN2 = "20261101T080000Z", "20261103T041200Z"
 
 LOGIN_SCRIPT = """
-import json, pathlib
-log = pathlib.Path(__file__).with_name("calls.jsonl")
-class Tab:
-    def __init__(self, name): self.name = name
-    def close(self):
-        with log.open("a") as f: f.write(json.dumps(["close", self.name]) + "\\n")
-def login(profile):
-    with log.open("a") as f: f.write(json.dumps(["login", profile]) + "\\n")
-    if profile == "broken-prod":
-        raise RuntimeError("SSO timed out")
-    return Tab(profile)
+import os, pathlib, sys
+pathlib.Path("ran.txt").write_text(os.getcwd())  # run from its own folder, like from a command prompt
+print("logged in to everything")
+sys.exit(int(os.environ.get("FAIL_LOGIN", "0")))
 """
 
 
@@ -197,31 +190,39 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(gone.status_code, 200, gone.text)
             self.assertNotIn("payments-nonp", json.loads((self.root / "aws_accounts.json").read_text())["accounts"])
 
-    def test_log_in_to_all_closes_the_tabs_at_the_end(self):
+    def test_log_in_to_all_runs_the_script_like_a_command_prompt(self):
         script = self.root / "tools" / "aws_login.py"
         script.parent.mkdir()
         script.write_text(LOGIN_SCRIPT)
-        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {
-            "a-dev": {}, "broken-prod": {}, "c-stage": {}, "off": {"enabled": False}}})
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}, "off": {"enabled": False}}})
+
+        def run(client):
+            started = client.post(f"{API}/login", json={}).json()
+            for _ in range(100):
+                status = client.get(f"{API}/login").json()
+                if status.get("state") != "running":
+                    return started, status
+                time.sleep(0.1)
+            self.fail("the login did not end")
+
         with TestClient(app) as client:
             self.assertEqual(client.post(f"{API}/login", json={}).status_code, 400)  # no script set yet
             self.assertEqual(client.put(f"{API}/login/settings", json={"script": str(self.root / "nope.py")}).status_code, 400)
-            client.put(f"{API}/login/settings", json={"script": str(script)})
-            started = client.post(f"{API}/login", json={}).json()
-            self.assertEqual(started["profiles"], ["a-dev", "broken-prod", "c-stage"])
-            for _ in range(100):
-                status = client.get(f"{API}/login").json()
-                if status.get("state") in ("done", "failed"):
-                    break
-                time.sleep(0.1)
-        self.assertEqual(status["state"], "failed")
-        self.assertEqual({p: s["status"] for p, s in status["profiles"].items()},
-                         {"a-dev": "ok", "broken-prod": "failed", "c-stage": "ok"})
-        self.assertIn("SSO timed out", status["profiles"]["broken-prod"]["message"])
-        calls = [json.loads(l) for l in (script.parent / "calls.jsonl").read_text().splitlines()]
-        # Every login first, then the tabs closed, last opened first.
-        self.assertEqual(calls, [["login", "a-dev"], ["login", "broken-prod"], ["login", "c-stage"],
-                                 ["close", "c-stage"], ["close", "a-dev"]])
+            saved = client.put(f"{API}/login/settings", json={"script": str(script)}).json()
+            self.assertEqual(saved["settings"]["default_command"], f'python3 "{script.resolve()}"')
+            started, status = run(client)
+            self.assertEqual(started["profiles"], ["a-dev", "b-prod"])
+            self.assertEqual(status["state"], "done")
+            self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "ok"})
+            self.assertEqual((script.parent / "ran.txt").read_text(), str(script.parent.resolve()))
+            home = {r["profile"]: r for r in client.get(f"{API}/home").json()["accounts"]}
+            self.assertEqual(home["a-dev"]["login"]["status"], "ok")
+            # A failing run: exit code 1, its last line as the message.
+            client.put(f"{API}/login/settings", json={"script": str(script), "command": f'FAIL_LOGIN=1 python3 "{script}"'})
+            _, status = run(client)
+            self.assertEqual(status["state"], "failed")
+            self.assertEqual(status["profiles"]["a-dev"]["status"], "failed")
+            self.assertIn("logged in to everything", status["message"])
 
 
 if __name__ == "__main__":

@@ -174,7 +174,8 @@ def home():
         "sync": {"running": sync["running"], "phase": live.get("phase"), "accounts": live.get("accounts"),
                  "eta": live.get("eta"), "list": live.get("list")},
         "login": {"running": login.get("running", False), "configured": bool(state["login"].get("script")),
-                  "script": state["login"].get("script", ""), "state": login.get("state"), "finished": login.get("finished")},
+                  "script": state["login"].get("script", ""), "state": login.get("state"), "finished": login.get("finished"),
+                  "message": login.get("message")},
     }
 
 
@@ -244,28 +245,79 @@ def remove_account(name: str, confirm: str = ""):
 
 # ---------------------------------------------------------------------------- log in to all
 
+# Log in to all runs the user's aws_login.py exactly as they do from a command prompt: once, from its
+# own folder, with the python on their PATH. On Windows it opens in its own console window, so
+# anything it prints or asks for shows there; elsewhere its output goes to _owl/login.log. The script
+# itself logs in to the accounts; when it ends with exit code 0 every maintained account counts as
+# logged in at that time.
+LOGIN = {"process": None}
+
+
 def login_status_path():
     return inv.folder() / "_owl" / "login.json"
 
 
+def write_login(status):
+    path = login_status_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def default_command(script):
+    return f'{"python" if os.name == "nt" else "python3"} "{script}"'
+
+
 def login_status():
     status = inv.read_json(login_status_path(), {}) or {}
-    pid = status.get("pid")
-    status["running"] = status.get("state") == "running" and inv.alive(pid)
-    if status.get("state") == "running" and not status["running"]:
-        status["state"] = "ended"
+    if status.get("state") == "running":
+        process = LOGIN["process"]
+        if process is not None and process.pid == status.get("pid"):
+            code = process.poll()
+            if code is not None:
+                status = finish_login(status, code)
+        elif not inv.alive(status.get("pid")):
+            status.update(state="ended", finished=inv.now_iso(),
+                          message="OWL was restarted while it ran, so its result is not known.")
+            write_login(status)
+    status["running"] = status.get("state") == "running"
+    return status
+
+
+def log_tail():
+    try:
+        lines = [l for l in login_status_path().with_name("login.log").read_text(errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return ""
+    return lines[-1][:300] if lines else ""
+
+
+def finish_login(status, code):
+    at = inv.now_iso()
+    ok = code == 0
+    message = "" if ok else (log_tail() or f"aws_login.py ended with exit code {code}")
+    status.update(state="done" if ok else "failed", finished=at, code=code,
+                  message=f"Finished in {round(time.time() - status.get('t0', time.time()))} s" if ok else message,
+                  profiles={p: {"status": "ok" if ok else "failed", "at": at, "message": message} for p in status.get("profiles") or {}})
+    write_login(status)
     return status
 
 
 class LoginSettings(BaseModel):
     script: str = Field(max_length=1000)
-    function: str = Field("", max_length=80)
+    command: str = Field("", max_length=2000)
+
+
+def login_settings(state):
+    script = state["login"].get("script", "")
+    return {"script": script, "command": state["login"].get("command", ""),
+            "default_command": default_command(script) if script else ""}
 
 
 @router.get("/login")
 def get_login():
-    state = ui()
-    return {**login_status(), "settings": {"script": state["login"].get("script", ""), "function": state["login"].get("function", "")}}
+    return {**login_status(), "settings": login_settings(ui())}
 
 
 @router.put("/login/settings")
@@ -276,57 +328,43 @@ def put_login_settings(body: LoginSettings):
         if p.suffix != ".py" or not p.is_file():
             raise HTTPException(400, f"{path} is not a Python file on this computer.")
         path = str(p.resolve())
-    if body.function and not re.fullmatch(r"[A-Za-z_]\w*", body.function):
-        raise HTTPException(400, "A function name is letters, digits and _.")
     state = ui()
-    state["login"] = {"script": path, "function": body.function}
+    state["login"] = {"script": path, "command": body.command.strip()}
     save_ui(state)
     return get_login()
 
 
-class LoginRun(BaseModel):
-    profiles: list[str] = []  # empty: every account that is not left out
-
-
 @router.post("/login")
-def start_login(body: LoginRun):
-    """Runs scripts/aws_login_all.py, which logs in to each account with the user's aws_login.py, one
-    after another, and closes the browser tabs those logins opened only after the last one."""
+def start_login():
+    """Runs aws_login.py the way it is run by hand (python aws_login.py, from its folder), once."""
     state = ui()
     script = state["login"].get("script")
     if not script or not Path(script).is_file():
-        raise HTTPException(400, "Set the path of your aws_login.py first (Log in settings).")
+        raise HTTPException(400, "Set the path of your aws_login.py first (Settings › Log in to all).")
     if login_status().get("running"):
         raise HTTPException(409, "Log in to all is already running.")
     _, remembered = inv.saved()
-    unknown = [p for p in body.profiles if p not in remembered]
-    if unknown:
-        raise HTTPException(400, f"Not saved profiles: {', '.join(unknown)}")
-    profiles = body.profiles or [p for p, e in sorted(remembered.items()) if e.get("enabled", True)]
-    if not profiles:
-        raise HTTPException(400, "No accounts to log in to.")
-    out = login_status_path()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    command = [sys.executable, "-u", str(inv.CODE / "aws_login_all.py"), "--script", script, "--status", str(out)]
-    if state["login"].get("function"):
-        command += ["--function", state["login"]["function"]]
-    command += ["--", *profiles]
-    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True})
-    log = open(out.with_name("login.log"), "w", encoding="utf-8")
+    profiles = [p for p, e in sorted(remembered.items()) if e.get("enabled", True)]
+    command = state["login"].get("command") or default_command(script)
+    log_file = login_status_path().with_name("login.log")
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":  # its own console window, as when run from cmd
+        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE}
+        out = None
+    else:
+        options = {"start_new_session": True, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
+        out = open(log_file, "w", encoding="utf-8")
     try:
-        process = subprocess.Popen(command, cwd=str(Path(script).parent), stdin=subprocess.DEVNULL, stdout=log,
-                                   stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **options)
+        process = subprocess.Popen(command, shell=True, cwd=str(Path(script).parent), stdout=out, **options)
     except OSError as e:
-        raise HTTPException(500, f"Could not start the login: {e}")
+        raise HTTPException(500, f"Could not run {command}: {e}")
     finally:
-        log.close()
-    first = {"state": "running", "pid": process.pid, "started": inv.now_iso(),
-             "profiles": {p: {"status": "waiting"} for p in profiles}}
-    if not out.exists() or (inv.read_json(out, {}) or {}).get("pid") != process.pid:
-        tmp = out.with_name("login.json.tmp")
-        tmp.write_text(json.dumps(first), encoding="utf-8")
-        os.replace(tmp, out)
-    return {"ok": True, "pid": process.pid, "profiles": profiles}
+        if out:
+            out.close()
+    LOGIN["process"] = process
+    write_login({"state": "running", "pid": process.pid, "started": inv.now_iso(), "t0": time.time(), "command": command,
+                 "profiles": {p: {"status": "logging in"} for p in profiles}})
+    return {"ok": True, "pid": process.pid, "command": command, "profiles": profiles}
 
 
 # ---------------------------------------------------------------------------- changes feed

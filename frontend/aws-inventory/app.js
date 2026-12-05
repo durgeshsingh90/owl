@@ -259,14 +259,14 @@
   function loginStrip(data) {
     const login = data.login, need = data.totals.needs_login;
     if (!login.configured) {
-      return `<section class="strip">${LOCK_ICON}<div><strong>Log in to all from here.</strong> Point OWL at your aws_login.py once; Log in to all then runs it for every account and closes the browser tabs it opened after the last login.</div>
+      return `<section class="strip">${LOCK_ICON}<div><strong>Log in to all from here.</strong> Point OWL at your aws_login.py once; Log in to all then runs it just as you do from a command prompt.</div>
         <form id="login-path" class="inline-form"><label><span class="sr">Path of aws_login.py</span><input name="script" placeholder="/Users/you/tools/aws_login.py" required></label><button class="button small" type="submit">Save</button></form></section>`;
     }
     if (login.running) {
-      return `<section class="strip run">${LOCK_ICON}<div><strong>Logging in to every account, one after another.</strong> The tabs it opens are closed after the last login.</div><span id="login-progress" class="muted"></span></section>`;
+      return `<section class="strip run">${LOCK_ICON}<div><strong>aws_login.py is running.</strong> On Windows it has its own window, as in a command prompt; answer anything it asks there. This page updates when it ends.</div></section>`;
     }
     if (login.state === "failed" || login.state === "ended") {
-      return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not log in to every account</strong> (${esc(when(login.finished))}). The Login column shows which; hover a failure for its message.</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
+      return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not finish cleanly</strong> (${esc(when(login.finished))})${login.message ? `: ${esc(login.message)}` : "."}</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
     }
     if (need.length) {
       return `<section class="strip">${LOCK_ICON}<div><strong>${plural(need.length, "account needs", "accounts need")} a login</strong> before ${need.length === 1 ? "it" : "they"} can sync: ${esc(need.join(", "))}.</div><button class="button small" type="button" data-login-again>Log in to all</button></section>`;
@@ -297,9 +297,9 @@
     if (pathForm) pathForm.addEventListener("submit", async event => {
       event.preventDefault();
       try {
-        await send("/login/settings", "PUT", {script: pathForm.script.value.trim(), function: ""});
+        await send("/login/settings", "PUT", {script: pathForm.script.value.trim(), command: ""});
         await homePage();
-        message($("#home-message"), "Saved. Log in to all now runs it for every account.");
+        message($("#home-message"), "Saved. Log in to all now runs it, as from a command prompt.");
       } catch (e) { message(box, e.message, true); }
     });
   }
@@ -1680,13 +1680,12 @@
         </section>
       </div>
       <section class="card"><h2>Log in to all</h2>
-        <p class="muted" style="margin:0">Your aws_login.py, on this computer. Log in to all runs it for every account that is not left out, one after another, then closes the browser tabs those logins opened, after the last one.
-          It calls <code class="mono">login_all(profiles)</code> if the script has it, else the function named here (default: <code class="mono">login</code>, <code class="mono">login_profile</code>, <code class="mono">sso_login</code> or <code class="mono">main</code>) once per profile, else runs <code class="mono">python aws_login.py &lt;profile&gt;</code>.
-          Tabs it returns are closed at the end, then its own <code class="mono">close_tabs()</code>, <code class="mono">close_all()</code>, <code class="mono">cleanup()</code> or <code class="mono">close()</code> runs.</p>
+        <p class="muted" style="margin:0">Runs your aws_login.py once, from its own folder, the way you run it from a command prompt. On Windows it opens in its own window, so anything it prints or asks shows there.
+          When it ends without an error, every account counts as logged in at that time.</p>
         <form class="form-grid three" id="login-form">
-          <label class="wide">Path of aws_login.py<input name="script" value="${esc(login.settings.script || "")}" placeholder="/Users/you/tools/aws_login.py"></label>
-          <label>Function <small class="muted">optional</small><input name="function" value="${esc(login.settings.function || "")}" placeholder="login"></label>
-          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.message || login.state)}` : ""}</span></div>
+          <label class="wide">Path of aws_login.py<input name="script" value="${esc(login.settings.script || "")}" placeholder="C:\\Users\\you\\tools\\aws_login.py"></label>
+          <label class="wide">Command <small class="muted">optional: what you type in the command prompt, run from the script's folder</small><input name="command" class="mono" value="${esc(login.settings.command || "")}" placeholder="${esc(login.settings.default_command || "python aws_login.py")}"></label>
+          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.state)}${login.message ? ` · ${esc(login.message)}` : ""}` : ""}</span></div>
         </form>
       </section>
       <form class="settings" id="settings-form">
@@ -1708,7 +1707,7 @@
       event.preventDefault();
       const f = event.target, box = $("#login-message");
       try {
-        await send("/login/settings", "PUT", {script: f.script.value.trim(), function: f.function.value.trim()});
+        await send("/login/settings", "PUT", {script: f.script.value.trim(), command: f.command.value.trim()});
         box.className = "muted";
         box.textContent = "Saved.";
       } catch (e) {
