@@ -22,7 +22,7 @@ PLACEHOLDERS = {
     "justification": "Business justification", "env": "dev / stage / mtf / prod", "env_label": "Dev / Stage / MTF / Prod",
     "env_upper": "DEV / STAGE / MTF / PROD", "account_id": "AWS account ID", "account_name": "AWS account name",
     "region": "AWS region", "vpc_id": "AWS VPC", "azure_subscription": "Azure subscription", "azure_region": "Azure region",
-    "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from On-prem Inventory)",
+    "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from Shared Services)",
     "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
     "tech_asset_ids": "Tech asset IDs", "tats": "TATs", "asset_owners": "Tech asset owners", "asset_uuids": "Tech asset UUIDs",
     "shared_services": "Shared services", "change_class": "Planned change class", "window_start": "Window start (ISO)",

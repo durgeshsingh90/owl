@@ -1,4 +1,4 @@
-"""On-prem Inventory: upload, preview the differences, versions with JSON copies, values per environment.
+"""Shared Services (was On-prem Inventory): upload, preview the differences, versions with JSON copies, values per environment.
 
 The sample is shaped like the DCaaS Attestation Service file but every value is made up.
 """
@@ -186,6 +186,35 @@ class OnpremInventoryTest(unittest.TestCase):
         recent = self.client.get(f"{API}/recent").json()["uploads"]
         self.assertEqual([(r["slug"], r["version"]) for r in recent][0], ("apigw", 2))
         self.assertEqual(len(recent), 3)
+
+    def test_aws_shared_services(self):
+        vpce = {"application": "Central Endpoint Service (CES)", "platform": "aws", "aws_account": "123456789012",
+                "region": "us-east-1", "environments": {"prod": {"service_name": "com.amazonaws.vpce.us-east-1.vpce-svc-0a1"}}}
+        plain = {"application": "Shared Egress (EGR)", "environments": {"prod": {"nat_ip": "192.0.2.50"}}}
+        das = {"application": "Example Attestation Service (DAS)", "environments": {"dev": {"app_ip": "192.0.2.1"}}}
+        files = [{"filename": n, "text": json.dumps(d)} for n, d in (("ces.json", vpce), ("egr.json", plain))]
+        previewed = self.client.post(f"{API}/preview-batch", json={"files": files}).json()["files"]
+        self.assertEqual([f["platform"] for f in previewed], ["aws", "onprem"])
+        forced = self.client.post(f"{API}/preview-batch", json={"files": files, "platform": "aws"}).json()["files"]
+        self.assertEqual([f["platform"] for f in forced], ["aws", "aws"])
+        self.client.post(f"{API}/upload-batch", json={"files": files, "platform": "aws"})
+        self.client.post(f"{API}/upload", json=body(das))
+        ces = self.client.get(f"{API}/services/ces").json()
+        self.assertEqual((ces["platform"], ces["account"], ces["region"], ces["location"]),
+                         ("aws", "123456789012", "us-east-1", "AWS › 123456789012 · us-east-1"))
+        self.assertEqual(ces["zones"], [])
+        self.assertEqual(self.client.get(f"{API}/services/egr").json()["location"], "")
+        self.assertEqual(self.client.get(f"{API}/services/das").json()["platform"], "onprem")
+        moved = self.client.put(f"{API}/services/egr/location", json={"platform": "aws", "account": "210987654321", "region": "eu-west-1"}).json()
+        self.assertEqual(moved["location"], "AWS › 210987654321 · eu-west-1")
+        self.assertEqual(self.client.put(f"{API}/services/egr/location", json={"platform": "aws", "account": "12"}).status_code, 400)
+        back = self.client.put(f"{API}/services/egr/location", json={"platform": "onprem", "site": "us_central", "zone": "EZ1"}).json()
+        self.assertEqual((back["platform"], back["account"], back["location"]), ("onprem", "", "US Central › EZ1"))
+        # A re-upload keeps where the service is.
+        vpce["environments"]["prod"]["extra"] = "x"
+        self.client.post(f"{API}/upload-batch", json={"files": [{"filename": "ces.json", "text": json.dumps(vpce)}], "platform": "onprem"})
+        self.assertEqual(self.client.get(f"{API}/services/ces").json()["platform"], "aws")
+        self.assertIn("aws_accounts", self.client.get(f"{API}/locations").json())
 
     def test_delete_needs_confirmation(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))

@@ -29,3 +29,14 @@ Code: `backend/app/onprem/` (store, diff), `backend/app/api/onprem_inventory.py`
   API: `GET /services/{slug}/history`, `GET /recent?limit=`.
 - **Rail** lists every shared service, grouped by site. **Copy buttons** on every value, every list (All), each
   environment's IPs, the service id and the JSON.
+
+## Shared Services (Dec 2026)
+The app is now **Shared Services** (`/shared-services/`; the old `/onprem-inventory/` link redirects). It keeps
+on-prem and AWS shared services the same way: versioned JSON uploads, diffs, history, copy buttons, BMC Helix.
+- Each service has a platform: **On-prem** (site and zones) or **AWS** (account number and region; the account's
+  name comes from AWS Inventory). Change it on the service's JSON & settings tab.
+- A new file is AWS when the upload says so (New services are: AWS) or the JSON says `"platform": "aws"` /
+  `"cloud": "aws"` or names an AWS account (`aws_account`, `account_id`: 12 digits) or region (`region`: us-east-1).
+  A re-upload never moves a service.
+- BMC Helix lists both, grouped On-prem / AWS; ticking an AWS one ticks the project's AWS cloud.
+- The API path (`/api/onprem-inventory`), the database and the copies folder keep their names, so nothing moved.

@@ -190,6 +190,7 @@ for name in (
     "aws-inventory",
     "bmc-helix",
     "onprem-inventory",
+    "shared-services",
     "vendor",
 ):
     app.mount("/" + name, StaticFiles(directory=frontend / name, html=True), name=name)

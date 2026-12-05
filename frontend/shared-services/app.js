@@ -1,5 +1,5 @@
 "use strict";
-// On-prem Inventory: on-prem service details from uploaded JSON (first: DCaaS Attestation Service).
+// Shared Services: on-prem and AWS shared services from uploaded JSON (first: DCaaS Attestation Service).
 // The latest upload of each service is the source of truth; every upload is a version with a saved
 // JSON copy, and a re-upload shows exactly what it adds, removes or changes before it is saved.
 // Routes: #/ services, #/upload, #/service/<slug>[?env=…|tab=history|tab=json][&v=N].
@@ -78,10 +78,12 @@
 
   async function servicesPage() {
     const [{services}, {uploads}] = await Promise.all([call("/services"), call("/recent?limit=15")]);
-    view.innerHTML = `<div class="head"><div><h1>On-prem Inventory</h1><p>Shared services (DAS, AKMS, API Gateway, …) from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
+    const order = s => !s.location ? 2 : s.platform === "aws" ? 1 : 0;
+    const locs = [...new Map(services.map(s => [s.location || "No location set", order(s)])).entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+    view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>Shared services on-prem (DAS, AKMS, API Gateway, …) and in AWS, from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
         <div class="actions"><a class="button primary" href="#/upload">Upload JSON</a></div></div>
-      ${services.length ? [...new Set(services.map(s => s.location || "No location set"))].sort((a, b) => (a === "No location set") - (b === "No location set") || a.localeCompare(b)).map(loc => `<section style="display:flex;flex-direction:column;gap:12px">
-        <h2 style="margin:8px 0 0;font-size:17px">${esc(loc)}</h2>
+      ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "AWS", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
+        ${o === 2 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc.replace(/^AWS › /, ""))}</h3>`}
         <div class="grid">${services.filter(s => (s.location || "No location set") === loc).map(s => `<a class="card" href="#/service/${encodeURIComponent(s.slug)}" style="text-decoration:none;color:inherit">
           <div class="card-head"><span class="mono muted">${esc(s.slug)}</span>${chip([`Version ${s.version}`, ""])}</div>
           <h2>${esc(s.name)}</h2>
@@ -99,7 +101,10 @@
       <section class="card"><form id="pick" class="form">
         <label class="drop" id="drop"><strong>Choose or drop JSON files</strong><span class="muted">One file per service, each with an "application" name and an "environments" object. A file for an existing service becomes its next version.</span>
           <input type="file" name="file" accept=".json,application/json" multiple required></label>
-        <label class="field">Note for these versions (optional)<input type="text" name="note" placeholder="Where the values come from, e.g. TADs approved 5 Dec"></label>
+        <div class="form-row">
+          <label class="field">New services are<select name="platform"><option value="">Read from each file (AWS when it names an AWS account or region)</option><option value="onprem">On-prem</option><option value="aws">AWS</option></select></label>
+          <label class="field">Note for these versions (optional)<input type="text" name="note" placeholder="Where the values come from, e.g. TADs approved 5 Dec"></label>
+        </div>
       </form><div id="result"></div></section>`;
     const box = $("#result");
     let pending = [], previews = [];
@@ -113,9 +118,10 @@
       const saving = ok.filter(p => p.status !== "identical");
       const one = previews.length === 1;
       box.innerHTML = `${bad.length ? `<div class="error" role="alert">${bad.length} of ${previews.length} file${previews.length === 1 ? "" : "s"} can't be saved and ${bad.length === 1 ? "is" : "are"} left out. Fix ${bad.length === 1 ? "it" : "them"} and upload again; the others can be saved now.</div>` : ""}
-        <div class="table-box"><table><thead><tr><th>Save</th><th>File</th><th>Service</th><th>Result</th><th>Environments</th></tr></thead><tbody>
+        <div class="table-box"><table><thead><tr><th>Save</th><th>File</th><th>Service</th><th>Platform</th><th>Result</th><th>Environments</th></tr></thead><tbody>
         ${previews.map((p, i) => `<tr><td><input type="checkbox" data-i="${i}" aria-label="Save ${esc(p.filename)}"${p.ok && p.status !== "identical" ? " checked" : " disabled"}></td>
           <td class="mono">${esc(p.filename)}</td><td>${p.slug ? `<strong>${esc(p.name || p.slug)}</strong> <small class="muted mono">${esc(p.slug)}</small>` : "—"}</td>
+          <td>${p.ok ? `<span class="plat plat-${esc(p.platform)}">${p.platform === "aws" ? "AWS" : "On-prem"}</span>${p.status === "new" ? "" : ' <small class="muted">as before</small>'}` : ""}</td>
           <td>${p.ok ? headline(p) : `${chip(["Error", "bad"])} ${esc(p.error)}`}</td>
           <td>${p.ok ? envSort(p.environments).map(e => esc(ENV_LABEL[e] || e)).join(", ") : ""}</td></tr>`).join("")}</tbody></table></div>
         ${ok.filter(p => p.changes.length).map(p => `<details${one && p.status === "changed" ? " open" : ""}><summary class="link-button" style="text-decoration:none">${esc(p.name)}: ${p.status === "new" ? `${p.counts.added} values` : esc(countsText(p.counts))}</summary>${changesTable(p.changes)}</details>`).join("")}
@@ -136,7 +142,7 @@
         const chosen = boxes.filter(b => b.checked).map(b => pending[Number(b.dataset.i)]);
         save.disabled = true;
         try {
-          const {files} = await call("/upload-batch", "POST", {files: chosen, note: $("#pick").note.value});
+          const {files} = await call("/upload-batch", "POST", {files: chosen, note: $("#pick").note.value, platform: $("#pick").platform.value});
           const saved = files.filter(f => f.saved);
           if (saved.length === 1) { location.hash = `#/service/${encodeURIComponent(saved[0].slug)}`; return; }
           box.innerHTML = `<div class="hint" style="color:var(--text)">${chip(["Saved", "ok"])} ${saved.length} service${saved.length === 1 ? "" : "s"}.</div>
@@ -155,12 +161,13 @@
       box.innerHTML = '<p class="muted">Checking…</p>';
       try {
         pending = await Promise.all(files.map(async f => ({filename: f.name, text: await f.text()})));
-        previews = (await call("/preview-batch", "POST", {files: pending})).files;
+        previews = (await call("/preview-batch", "POST", {files: pending, platform: $("#pick").platform.value})).files;
         show();
       } catch (e) { showError(box, e); }
     }
 
     $("#pick").file.addEventListener("change", e => pick(e.target.files));
+    $("#pick").platform.addEventListener("change", () => { const files = $("#pick").file.files; if (files.length) pick(files); });
     const drop = $("#drop");
     drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -168,7 +175,7 @@
   }
 
   async function servicePage(slug, params) {
-    const [s, {locations}] = await Promise.all([call(`/services/${encodeURIComponent(slug)}`), call("/locations")]);
+    const [s, {locations, aws_accounts: awsAccounts = []}] = await Promise.all([call(`/services/${encodeURIComponent(slug)}`), call("/locations")]);
     const envs = envSort(Object.keys(s.data.environments || {}));
     const tab = params.get("tab") || "env";
     const env = envs.includes(params.get("env")) ? params.get("env") : envs[0];
@@ -202,11 +209,19 @@
     } else {
       body = `<section class="card"><div class="card-head"><h2>Current JSON (v${s.version})</h2><div class="actions">${copyBtn(JSON.stringify(s.data, null, 2), "the JSON", "Copy JSON")}<a href="${API}/services/${encodeURIComponent(slug)}/versions/${s.version}/download">Download</a></div></div>
         <pre class="json">${esc(JSON.stringify(s.data, null, 2))}</pre></section>
-        <section class="card"><h2>Location</h2><p class="muted" style="margin:0">The on-prem site and zones this service lives in (one or more). BMC Helix checks a project includes at least one of them.</p>
-          <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
-            ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}
-            <div class="actions"><button class="button" type="submit">Save location</button><span id="loc-msg"></span></div></form></section>
-        <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from On-prem Inventory. The JSON copies on disk stay.</p>
+        <section class="card"><h2>Platform and location</h2><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the account and region it lives in.</p>
+          <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
+            <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"], ["aws", "AWS"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
+            <div id="loc-onprem"${s.platform === "aws" ? " hidden" : ""} style="display:flex;flex-direction:column;gap:14px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
+              ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.platform !== "aws" && s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}</div>
+            <div id="loc-aws" class="form-row"${s.platform === "aws" ? "" : " hidden"}>
+              <label class="field">AWS account<input type="text" name="account" list="aws-accounts" class="mono" value="${esc(s.account || "")}" placeholder="12-digit account number">
+                <datalist id="aws-accounts">${awsAccounts.map(a => `<option value="${esc(a.account_id)}">${esc(a.profile || "")}</option>`).join("")}</datalist></label>
+              <label class="field">Region<input type="text" name="region" list="aws-regions" class="mono" value="${esc(s.region || "")}" placeholder="us-east-1">
+                <datalist id="aws-regions">${[...new Set(awsAccounts.flatMap(a => a.regions))].map(r => `<option value="${esc(r)}">`).join("")}</datalist></label>
+            </div>
+            <div class="actions"><button class="button" type="submit">Save</button><span id="loc-msg"></span></div></form></section>
+        <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from Shared Services. The JSON copies on disk stay.</p>
           <div class="actions"><input type="text" id="confirm" placeholder="Type ${esc(slug)}" aria-label="Type the service id to confirm" style="max-width:220px"><button class="button danger" id="delete" type="button">Delete</button></div><div id="del-error"></div></details>`;
     }
     view.innerHTML = `<a class="back" href="#/">‹ All services</a>
@@ -223,13 +238,22 @@
     if (loc) loc.querySelectorAll("input[data-site]").forEach(el => el.addEventListener("change", () => {
       if (el.checked) loc.querySelectorAll("input[data-site]").forEach(o => { if (o.dataset.site !== el.dataset.site) o.checked = false; });
     }));
+    if (loc) loc.querySelectorAll("input[name=platform]").forEach(el => el.addEventListener("change", () => {
+      $("#loc-onprem").hidden = loc.platform.value !== "onprem";
+      $("#loc-aws").hidden = loc.platform.value !== "aws";
+    }));
     if (loc) loc.addEventListener("submit", async e => {
       e.preventDefault();
-      const ticked = [...loc.querySelectorAll("input[data-site]:checked")];
-      const sites = [...new Set(ticked.map(el => el.dataset.site))];
-      if (sites.length > 1) { $("#loc-msg").innerHTML = '<span class="chip warn">Pick zones of one site only</span>'; return; }
-      const site = sites[0] || "", zone = ticked.map(el => el.value).join(",");
-      try { await call(`/services/${encodeURIComponent(slug)}/location`, "PUT", {site, zone}); $("#loc-msg").innerHTML = '<span class="chip ok">Saved</span>'; }
+      let body;
+      if (loc.platform.value === "aws") {
+        body = {platform: "aws", account: loc.account.value.trim(), region: loc.region.value.trim()};
+      } else {
+        const ticked = [...loc.querySelectorAll("input[data-site]:checked")];
+        const sites = [...new Set(ticked.map(el => el.dataset.site))];
+        if (sites.length > 1) { $("#loc-msg").innerHTML = '<span class="chip warn">Pick zones of one site only</span>'; return; }
+        body = {platform: "onprem", site: sites[0] || "", zone: ticked.map(el => el.value).join(",")};
+      }
+      try { await call(`/services/${encodeURIComponent(slug)}/location`, "PUT", body); $("#loc-msg").innerHTML = '<span class="chip ok">Saved</span>'; railStatus(); }
       catch (err) { showError($("#loc-msg"), err); }
     });
     const del = $("#delete");
@@ -260,15 +284,18 @@
   }
   const railStatus = () => call("/services").then(({services}) => {
     $("#rail-status").textContent = `${services.length} service${services.length === 1 ? "" : "s"}`;
-    const groups = {};
-    services.forEach(s => (groups[s.location ? s.location.split(" › ")[0] : "Location not set"] ||= []).push(s));
+    // Grouped by platform and place: "On-prem · US Traditional", "AWS · shared-network-prod".
+    const groupOf = s => !s.location ? [9, "Location not set"] : s.platform === "aws"
+      ? [1, `AWS · ${s.account_name || s.account || "account not set"}`] : [0, `On-prem · ${s.location.split(" › ")[0]}`];
+    const groups = {}, rank = {};
+    services.forEach(s => { const [r, g] = groupOf(s); rank[g] = r; (groups[g] ||= []).push(s); });
     // "API Gateway (APIGW)" reads as "API Gateway" with APIGW as its code.
     const parts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
-    $("#rail-services").innerHTML = Object.entries(groups).sort(([a], [b]) => (a === "Location not set") - (b === "Location not set") || a.localeCompare(b))
+    $("#rail-services").innerHTML = Object.entries(groups).sort(([a], [b]) => rank[a] - rank[b] || a.localeCompare(b))
       .map(([site, list]) => `<div class="rail-site"><p class="rail-sub"><span>${esc(site)}</span><span class="count">${list.length}</span></p>
         ${list.sort((a, b) => a.name.localeCompare(b.name)).map(s => {
           const [title, code] = parts(s.name);
-          const zones = s.location ? s.location.split(" › ")[1].split(" / ") : [];
+          const zones = !s.location ? [] : s.platform === "aws" ? [s.region].filter(Boolean) : s.location.split(" › ")[1].split(" / ");
           return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
             <span class="svc-name">${esc(title)}</span>
             <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span></a>`;

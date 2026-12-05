@@ -208,3 +208,14 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 
 /* Rail: the app's name only, beside the OWL logo. */
 .rail .brand .brand-app{letter-spacing:-0.01em;font-size:16px;line-height:1.2}
+
+/* Platforms */
+.platform-title{margin:14px 0 0;font-size:22px;display:flex;align-items:center;gap:10px}
+.platform-title .count{font-size:12px;font-weight:600;color:var(--muted);background:var(--raised);border:1px solid var(--line-soft);padding:1px 8px;border-radius:999px}
+.plat{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600}
+.plat-onprem{background:var(--soft);color:var(--soft-text)}
+.plat-aws{background:#fff1e0;color:#8a4b00}
+.form-row{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.segmented{display:inline-flex;gap:3px;background:var(--raised);border:1px solid var(--line-soft);border-radius:10px;padding:3px;align-self:flex-start}
+.segmented label{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;cursor:pointer;font-weight:500}
+.segmented label:has(input:checked){background:var(--surface);box-shadow:0 1px 2px #0000001a;font-weight:600}

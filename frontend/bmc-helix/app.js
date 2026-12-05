@@ -219,14 +219,17 @@
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
             <fieldset><legend>Clouds involved</legend><div class="toggles">${cat.clouds.map(c =>
               `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
-            <fieldset><legend>On-prem shared services involved <small style="font-weight:400" class="muted">from On-prem Inventory; their zones come with them</small></legend>
-              ${onprem.services.length ? `<div class="toggles">${onprem.services.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location)}</small>` : ""}</label>`).join("")}</div>`
-                : '<p class="muted" style="margin:0">No shared services yet. <a href="../onprem-inventory/#/upload">Upload their JSON in On-prem Inventory</a>.</p>'}
+            <fieldset><legend>Shared services involved <small style="font-weight:400" class="muted">from Shared Services; an on-prem one brings its zones</small></legend>
+              ${onprem.services.length ? [["onprem", "On-prem"], ["aws", "AWS"]].map(([platform, title]) => {
+                const list = onprem.services.filter(s => (s.platform || "onprem") === platform);
+                return list.length ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${list.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-platform="${esc(platform)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location.replace(/^AWS › /, ""))}</small>` : ""}</label>`).join("")}</div></div>` : "";
+              }).join("")
+                : '<p class="muted" style="margin:0">No shared services yet. <a href="../shared-services/#/upload">Upload their JSON in Shared Services</a>.</p>'}
               ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) || state.zones.length ? `<details class="zones-detail"${state.zones.length && !state.onprem_services.length ? " open" : ""}>
                 <summary><span class="muted">On-prem zones:</span> ${state.zones.length ? esc(state.zones.map(z => `${(cat.zones.find(x => x.site === z.site) || {}).label || z.site} ${z.zone}`).join(", ")) : '<span class="muted">none yet</span>'} <span class="link-button" style="text-decoration:none">change</span></summary>
                 <div class="grid" style="margin-top:10px">${cat.zones.map(x => `<div class="site"><strong>${esc(x.label)}</strong>
                   <div class="toggles">${x.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(x.site)}" value="${esc(z)}"${zoneOn(x.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div>
-                <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
+                <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the on-prem shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
             </fieldset>
             <fieldset><legend>Other services involved <small style="font-weight:400" class="muted">DNS, firewall, Transit Gateway…</small></legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
               `<label class="toggle"><input type="checkbox" data-scope="shared_services" value="${esc(s)}"${state.shared_services.includes(s) ? " checked" : ""}>${esc(s)}</label>`).join("")}
@@ -295,7 +298,9 @@
         const key = z => `${z.site}|${z.zone}`, keep = new Set(after.map(key)), was = new Set(before.map(key));
         state.zones = state.zones.filter(z => keep.has(key(z)) || !was.has(key(z)));
         after.forEach(z => { if (!state.zones.some(x => key(x) === key(z))) state.zones.push(z); });
-        if (state.onprem_services.length && !state.clouds.includes("onprem")) state.clouds.push("onprem");
+        // Ticking a service ticks its platform: On-prem, or AWS.
+        const cloud = el.dataset.platform === "aws" ? "aws" : "onprem";
+        if (el.checked && !state.clouds.includes(cloud)) state.clouds.push(cloud);
         render();
       }));
       form.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
@@ -424,7 +429,7 @@
       <section class="card"><h2>${ENV_LABEL[env]} details</h2><dl class="dl">
         ${acct.length ? acct.map(a => `<dt>${a.cloud === "aws" ? "AWS" : "Azure"}</dt><dd><span class="mono">${esc(a.account_id || "—")}</span>${a.account_name ? " · " + esc(a.account_name) : ""}<br><small class="muted">${esc(a.region || "no region")} · ${esc(a.network_id || "no VPC/VNet")}</small></dd>`).join("") : "<dt>Accounts</dt><dd class=muted>None set</dd>"}
         ${zones ? `<dt>On-prem</dt><dd>${esc(zones)}</dd>` : ""}
-        ${(p.onprem_services || []).length ? `<dt>Shared services</dt><dd>${p.onprem_services.map(s => `<a href="../onprem-inventory/#/service/${encodeURIComponent(s)}?env=${env}">${esc(s)}</a>`).join(", ")}</dd>` : ""}
+        ${(p.onprem_services || []).length ? `<dt>Shared services</dt><dd>${p.onprem_services.map(s => `<a href="../shared-services/#/service/${encodeURIComponent(s)}?env=${env}">${esc(s)}</a>`).join(", ")}</dd>` : ""}
         <dt>Window</dt><dd>${(p.plan.windows || {})[env] && p.plan.windows[env].start ? esc(when(p.plan.windows[env].start)) + " – " + esc(when(p.plan.windows[env].end)) : '<span class="muted">Not planned</span>'}</dd>
         <dt>Tech assets</dt><dd>${p.tech_assets.length ? p.tech_assets.map(a => `${esc(a.name || a.asset_id)} <span class="mono muted">${esc(a.tat)}</span>`).join("<br>") : "—"}</dd>
         <dt>Shared services</dt><dd>${esc(p.shared_services.join(", ") || "—")}</dd></dl>
@@ -827,12 +832,12 @@
           <div class="actions"><a class="button" href="../aws-inventory/#/sync">Sync in AWS Inventory</a></div></section>
         <section class="card"><div class="card-head"><h2>Azure Inventory</h2>${chip(["Planned", "plain"])}</div>
           <p class="muted" style="margin:0">OWL module, to be built like AWS Inventory. Until then, Azure rows on a project are entered by hand.</p></section>
-        <section class="card"><div class="card-head"><h2>On-prem Inventory</h2>${services.services.length ? chip([`${services.services.length} service${services.services.length === 1 ? "" : "s"}`, "ok"]) : chip(["No services", "warn"])}</div>
+        <section class="card"><div class="card-head"><h2>Shared Services</h2>${services.services.length ? chip([`${services.services.length} service${services.services.length === 1 ? "" : "s"}`, "ok"]) : chip(["No services", "warn"])}</div>
           <p class="muted" style="margin:0">OWL module. Shared services (DAS, AKMS, API Gateway, …) from versioned JSON uploads; the source of truth for their FQDNs, IPs, ports and firewall targets.</p>
           ${services.services.length ? `<dl class="dl">${services.services.map(x => `<dt>${esc(x.slug)}</dt><dd>${esc(x.name)}<br><small class="muted">${esc(x.location || "No location")} · v${x.version}</small></dd>`).join("")}</dl>` : ""}
-          <div class="actions"><a class="button" href="../onprem-inventory/">Open On-prem Inventory</a></div></section>
+          <div class="actions"><a class="button" href="../shared-services/">Open Shared Services</a></div></section>
       </div>
-      <section class="card"><h2>Zone ranges</h2><p class="muted" style="margin:0">Data centre CIDRs, firewall zones, DNS forwarders and load balancers per zone. Service details belong in On-prem Inventory.</p>
+      <section class="card"><h2>Zone ranges</h2><p class="muted" style="margin:0">Data centre CIDRs, firewall zones, DNS forwarders and load balancers per zone. Service details belong in Shared Services.</p>
         <form id="upload" class="form-grid" style="align-items:end">
           <label class="field">Type<select name="kind">${onprem.kinds.map(k => `<option value="${esc(k.id)}">${esc(k.label)} (needs ${esc(k.fields.join(", "))})</option>`).join("")}</select></label>
           <label class="field">JSON file<input type="file" name="file" accept=".json,application/json" required></label>

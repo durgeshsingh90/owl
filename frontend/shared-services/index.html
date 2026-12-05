@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shared Services</title>
+  <link rel="icon" href="../bitbucket/assets/owl.png">
+  <link rel="stylesheet" href="style.css?v=10">
+  <script src="../bitbucket/theme.js?v=20260914-current-mode"></script>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail" aria-label="Shared Services">
+    <a class="brand" href="../home/" aria-label="OWL home"><img src="../bitbucket/assets/owl.png" alt=""><span class="brand-app">Shared Services</span></a>
+    <p class="rail-group">Services</p>
+    <a href="#/" data-nav="services">All services</a>
+    <a href="#/upload" data-nav="upload">Upload JSON</a>
+    <p class="rail-group">Shared services</p>
+    <div id="rail-services" class="rail-services"></div>
+    <div class="rail-foot">
+      <span id="rail-status"></span>
+      <button id="theme-toggle" type="button" aria-label="Switch color theme"><span>◐</span> Theme</button>
+    </div>
+  </nav>
+  <main id="view" class="view" tabindex="-1" aria-live="polite"></main>
+</div>
+<script src="app.js?v=10"></script>
+<script src="/home/app-open.js?v=1" data-app="onprem"></script>
+</body>
+</html>

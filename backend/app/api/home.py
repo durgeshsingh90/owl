@@ -22,7 +22,7 @@ APPS = {
     "json": "JSON Visualizer",
     "inventory": "AWS Inventory",
     "bmchelix": "BMC Helix",
-    "onprem": "On-prem Inventory",
+    "onprem": "Shared Services",
 }
 # Tables in the main database, by app (full-text indexes keep their shadow tables
 # under the same prefix).
@@ -132,7 +132,7 @@ def measure():
     if inventory_bytes:
         sizes["inventory"] += inventory_bytes
         files.append({"name": aws_inventory.folder().name, "bytes": inventory_bytes})
-    # On-prem Inventory: its database and the JSON copies of every upload.
+    # Shared Services: its database and the JSON copies of every upload.
     from app.onprem import store as onprem_store
 
     onprem_bytes = onprem_store.size_bytes()

@@ -1,4 +1,8 @@
-"""On-prem Inventory's database (data/onprem-inventory.db) and JSON copies (data/onprem-inventory/)."""
+"""Shared Services' database (data/onprem-inventory.db) and JSON copies (data/onprem-inventory/).
+
+The app started as On-prem Inventory; it now keeps every shared service, on-prem or in AWS. A service's
+platform says which: on-prem ones live in a site's zones, AWS ones in an account and region. The file
+and table names stay as they were, so nothing already uploaded moves."""
 
 import hashlib
 import json
@@ -114,12 +118,72 @@ def connection():
         with conn:
             conn.executescript(SCHEMA)
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(services)")}
-            for column in ("site", "zone"):
+            for column in ("site", "zone", "account", "region"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE services ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if "platform" not in columns:
+                conn.execute("ALTER TABLE services ADD COLUMN platform TEXT NOT NULL DEFAULT 'onprem'")
             yield conn
     finally:
         conn.close()
+
+
+PLATFORMS = {"onprem": "On-prem", "aws": "AWS"}
+AWS_REGION = re.compile(r"^[a-z]{2}(-gov)?-[a-z]+-\d$")
+AWS_ACCOUNT = re.compile(r"^\d{12}$")
+
+
+def aws_details(data):
+    """(account, region) an AWS service's JSON names, if any."""
+    account = next((str(data[k]).strip() for k in ("aws_account", "aws_account_id", "account_id", "account")
+                    if AWS_ACCOUNT.match(str(data.get(k, "")).strip())), "")
+    region = next((str(data[k]).strip() for k in ("aws_region", "region")
+                   if AWS_REGION.match(str(data.get(k, "")).strip())), "")
+    return account, region
+
+
+def detect_platform(data):
+    """aws when the JSON says so (platform/cloud: aws) or names an AWS account or region; else onprem."""
+    said = str(data.get("platform") or data.get("cloud") or "").strip().lower()
+    if said in ("aws", "amazon", "amazon web services"):
+        return "aws"
+    if said in ("onprem", "on-prem", "on_prem", "datacenter", "data centre"):
+        return "onprem"
+    return "aws" if any(aws_details(data)) else "onprem"
+
+
+def aws_names():
+    """Account number -> profile name, from AWS Inventory, for labels. Empty when it is not there."""
+    try:
+        from app.api import aws_inventory
+
+        db = aws_inventory.open_db()
+        if db is None:
+            return {}
+        try:
+            return {r["account_id"]: r["profile"] for r in db.execute("SELECT account_id, profile FROM accounts")}
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — labels only
+        return {}
+
+
+def label_of(row, names=None):
+    if (row["platform"] or "onprem") == "aws":
+        if not row["account"] and not row["region"]:
+            return ""
+        name = (names or {}).get(row["account"])
+        who = f"{name} ({row['account']})" if name else row["account"] or "account not set"
+        return f"AWS › {who}" + (f" · {row['region']}" if row["region"] else "")
+    return location_label(row["site"], row["zone"])
+
+
+def placed(row, names=None):
+    """The location fields of a service row, for the API."""
+    platform = row["platform"] or "onprem"
+    return {"platform": platform, "platform_label": PLATFORMS.get(platform, platform), "site": row["site"], "zone": row["zone"],
+            "zones": zone_list(row["zone"]) if platform == "onprem" else [], "account": row["account"], "region": row["region"],
+            "account_name": (names or {}).get(row["account"], ""), "location": label_of(row, names)}
 
 
 def slugify(name):
@@ -157,8 +221,9 @@ def latest(db, service_id):
     return dict(row) if row else None
 
 
-def preview(raw: bytes, slug=None):
-    """What saving this file would do, without saving it."""
+def preview(raw: bytes, slug=None, platform=""):
+    """What saving this file would do, without saving it. platform: onprem, aws, or empty to read it
+    from the file; it only decides where a new service goes."""
     data, name = parse(raw)
     slug = slug or slugify(name)
     with connection() as db:
@@ -175,11 +240,12 @@ def preview(raw: bytes, slug=None):
         status = "changed"
     return {"slug": slug, "name": name, "status": status, "sha256": sha, "changes": changes,
             "counts": diff.counts(changes), "current_version": current["version"] if current else 0,
-            "environments": sorted(data["environments"])}
+            "environments": sorted(data["environments"]),
+            "platform": service["platform"] if service else (platform if platform in PLATFORMS else detect_platform(data))}
 
 
-def save(raw: bytes, filename, note="", slug=None):
-    info = preview(raw, slug)
+def save(raw: bytes, filename, note="", slug=None, platform=""):
+    info = preview(raw, slug, platform)
     if info["status"] == "identical":
         return {**info, "saved": False}
     data, _ = parse(raw)
@@ -187,9 +253,13 @@ def save(raw: bytes, filename, note="", slug=None):
     with connection() as db:
         service = db.execute("SELECT * FROM services WHERE slug = ?", (info["slug"],)).fetchone()
         if service is None:
-            site, zone = KNOWN_LOCATIONS.get(info["slug"], ("", ""))
-            service_id = db.execute("INSERT INTO services (slug, name, site, zone, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                                    (info["slug"], info["name"], site, zone, stamp, stamp)).lastrowid
+            if info["platform"] == "aws":
+                (site, zone), (account, region) = ("", ""), aws_details(data)
+            else:
+                (site, zone), (account, region) = KNOWN_LOCATIONS.get(info["slug"], ("", "")), ("", "")
+            service_id = db.execute("INSERT INTO services (slug, name, platform, site, zone, account, region, created_at, updated_at) "
+                                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                                    (info["slug"], info["name"], info["platform"], site, zone, account, region, stamp, stamp)).lastrowid
         else:
             service_id = service["id"]
             db.execute("UPDATE services SET name = ?, updated_at = ? WHERE id = ?", (info["name"], stamp, service_id))
@@ -224,9 +294,9 @@ def preview_many(files):
     if len(files) > MAX_FILES:
         raise ValueError(f"Upload at most {MAX_FILES} files at once.")
     out, seen = [], {}
-    for filename, raw, slug in files:
+    for filename, raw, slug, *rest in files:
         try:
-            item = {"filename": filename, "ok": True, **preview(raw, slug)}
+            item = {"filename": filename, "ok": True, **preview(raw, slug, rest[0] if rest else "")}
             item.pop("sha256", None)
         except ValueError as error:
             out.append({"filename": filename, "ok": False, "error": str(error)})
@@ -246,7 +316,7 @@ def save_many(files, note=""):
     bad = [f"{c['filename']}: {c['error']}" for c in checked if not c["ok"]]
     if bad:
         raise ValueError("Nothing was saved. " + " | ".join(bad))
-    return [save(raw, filename, note, slug) | {"filename": filename} for filename, raw, slug in files]
+    return [save(raw, filename, note, slug, rest[0] if rest else "") | {"filename": filename} for filename, raw, slug, *rest in files]
 
 def services():
     with connection() as db:
@@ -254,11 +324,10 @@ def services():
             "SELECT s.*, v.version, v.uploaded_at, v.content, (SELECT COUNT(*) FROM versions WHERE service_id = s.id) AS versions "
             "FROM services s LEFT JOIN versions v ON v.service_id = s.id AND v.version = "
             "(SELECT MAX(version) FROM versions WHERE service_id = s.id) ORDER BY s.name").fetchall()
-    out = []
+    out, names = [], aws_names() if any(r["platform"] == "aws" for r in rows) else {}
     for r in rows:
         content = json.loads(r["content"]) if r["content"] else {}
-        out.append({"slug": r["slug"], "name": r["name"], "site": r["site"], "zone": r["zone"], "zones": zone_list(r["zone"]),
-                    "location": location_label(r["site"], r["zone"]), "version": r["version"], "uploaded_at": r["uploaded_at"],
+        out.append({"slug": r["slug"], "name": r["name"], **placed(r, names), "version": r["version"], "uploaded_at": r["uploaded_at"],
                     "versions": r["versions"], "environments": sorted((content.get("environments") or {}).keys()),
                     "source_file": content.get("source_file", "")})
     return out
@@ -273,8 +342,8 @@ def service(slug):
         versions = [dict(r) for r in db.execute(
             "SELECT id, version, filename, sha256, note, added, removed, changed, uploaded_at FROM versions "
             "WHERE service_id = ? ORDER BY version DESC", (s["id"],))]
-    return {"slug": s["slug"], "name": s["name"], "site": s["site"], "zone": s["zone"], "zones": zone_list(s["zone"]),
-            "location": location_label(s["site"], s["zone"]), "data": json.loads(current["content"]) if current else {},
+    return {"slug": s["slug"], "name": s["name"], **placed(s, aws_names() if s["platform"] == "aws" else {}),
+            "data": json.loads(current["content"]) if current else {},
             "version": current["version"] if current else 0, "uploaded_at": current["uploaded_at"] if current else None,
             "versions": versions}
 
@@ -325,11 +394,22 @@ def copy_path(slug, version):
     return Path(row["copy_path"]), row["filename"]
 
 
-def set_location(slug, site, zone):
-    check_location(site, zone)
+def set_location(slug, site, zone, platform="onprem", account="", region=""):
+    """On-prem: a site and its zones. AWS: an account number and a region."""
+    if platform not in PLATFORMS:
+        raise ValueError("Platform is onprem or aws.")
+    if platform == "aws":
+        if account and not AWS_ACCOUNT.match(account):
+            raise ValueError("An AWS account number is 12 digits.")
+        if region and not AWS_REGION.match(region):
+            raise ValueError("A region looks like us-east-1.")
+        site = zone = ""
+    else:
+        check_location(site, zone)
+        zone, account, region = (normal_zone(site, zone) if site else ""), "", ""
     with connection() as db:
-        return db.execute("UPDATE services SET site = ?, zone = ?, updated_at = ? WHERE slug = ?",
-                          (site, normal_zone(site, zone) if site else "", now(), slug)).rowcount > 0
+        return db.execute("UPDATE services SET platform = ?, site = ?, zone = ?, account = ?, region = ?, updated_at = ? WHERE slug = ?",
+                          (platform, site, zone, account, region, now(), slug)).rowcount > 0
 
 
 def delete_service(slug):

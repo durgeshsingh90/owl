@@ -1,4 +1,5 @@
-"""On-prem Inventory API: upload a service's JSON (preview the differences first), browse it, see its history."""
+"""Shared Services API (on-prem and AWS shared services): upload a service's JSON (preview the differences
+first), browse it, see its history. The path keeps its first name, /api/onprem-inventory."""
 
 from app.onprem import store
 from fastapi import APIRouter, HTTPException, Query
@@ -28,12 +29,13 @@ class BatchFile(BaseModel):
 class Batch(BaseModel):
     files: list[BatchFile] = Field(min_length=1, max_length=store.MAX_FILES)
     note: str = Field("", max_length=1000)
+    platform: str = Field("", pattern=r"^(|onprem|aws)$")  # where new services go; empty: read from each file
 
 
 def batch_files(value: Batch):
     if sum(len(f.text) for f in value.files) > 10 * store.MAX_BYTES:
         raise HTTPException(400, f"The files together are larger than {10 * store.MAX_BYTES // 1024 // 1024} MB; upload them in parts.")
-    return [(f.filename, f.text.encode("utf-8"), f.slug) for f in value.files]
+    return [(f.filename, f.text.encode("utf-8"), f.slug, value.platform) for f in value.files]
 
 
 @router.get("/services")
@@ -121,19 +123,41 @@ def env_values(slug: str, env: str):
 
 
 class Location(BaseModel):
+    platform: str = Field("onprem", pattern=r"^(onprem|aws)$")
     site: str = Field("", max_length=40)
     zone: str = Field("", max_length=40)
+    account: str = Field("", max_length=12)
+    region: str = Field("", max_length=30)
+
+
+def aws_accounts():
+    """The accounts AWS Inventory knows, with their regions, to place an AWS shared service in."""
+    try:
+        from app.api import aws_inventory
+
+        db = aws_inventory.open_db()
+        if db is None:
+            return []
+        try:
+            import json as _json
+            return [{"account_id": r["account_id"], "profile": r["profile"], "regions": _json.loads(r["regions"] or "[]") or []}
+                    for r in db.execute("SELECT account_id, profile, regions FROM accounts ORDER BY profile")]
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — the picker then takes a typed account number
+        return []
 
 
 @router.get("/locations")
 def locations():
-    return {"locations": [{"site": k, "label": v["label"], "zones": v["zones"]} for k, v in store.zones().items()]}
+    return {"locations": [{"site": k, "label": v["label"], "zones": v["zones"]} for k, v in store.zones().items()],
+            "aws_accounts": aws_accounts()}
 
 
 @router.put("/services/{slug}/location")
 def put_location(slug: str, value: Location):
     try:
-        if not store.set_location(slug, value.site, value.zone):
+        if not store.set_location(slug, value.site, value.zone, value.platform, value.account.strip(), value.region.strip()):
             raise HTTPException(404, "Service not found.")
     except ValueError as error:
         raise HTTPException(400, str(error))

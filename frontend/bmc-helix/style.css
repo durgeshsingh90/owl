@@ -167,3 +167,5 @@ details.set .body{border-top:1px solid var(--line-soft);padding:6px 12px 14px}
 .zones-detail{margin-top:10px;font-size:14px}
 .zones-detail summary{cursor:pointer;list-style:none;display:flex;gap:6px;flex-wrap:wrap;align-items:baseline}
 .zones-detail summary::-webkit-details-marker{display:none}
+.svc-group{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.svc-group strong{font-size:13px}
