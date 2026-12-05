@@ -16,7 +16,7 @@
   const ENVS = ["dev", "stage", "mtf", "prod"];
   const STATUS = {pending_approval: ["Pending approval", "warn"], scheduled: ["Scheduled", ""], implemented: ["Implemented", "warn"],
     closed: ["Closed", "ok"], cancelled: ["Cancelled", "plain"], failed: ["Failed", "bad"]};
-  const STATE = {done: ["Done", "ok"], raised: ["Raised", ""], ready: ["Ready", "ready"], blocked: ["Blocked", "warn"], out_of_scope: ["Not in scope", "plain"]};
+  const STATE = {done: ["Done", "ok"], raised: ["Raised", ""], ready: ["Ready", "ready"], blocked: ["Blocked", "warn"], waiting: ["Account pending", "plain"], out_of_scope: ["Not in scope", "plain"]};
   const CHECK = {pass: ["Passed", "ok"], fail: ["Failed", "bad"], warn: ["Warning", "warn"]};
   const RULE_TYPE = {required: "Required", format: "Format", check: "Check", prerequisite: "Prerequisite", process_step: "Process step"};
   const CHECKED_AT = {discovery: "Discovery", excel: "Excel", before_raise: "Before raise", after_change: "After change"};
@@ -119,6 +119,7 @@
   }
 
   async function formPage(projectId) {
+    awsAccounts = null;  // accounts get added to AWS Inventory as environments are created; always show the current list
     const [cat, aws, onprem] = await Promise.all([getCatalog(true), loadAws(), fetch("/api/onprem-inventory/services", {cache: "no-store"}).then(r => r.ok ? r.json() : {services: []}).catch(() => ({services: []}))]);
     let project = blankProject();
     if (projectId) project = (await call(`/projects/${projectId}`)).project;
@@ -170,14 +171,14 @@
         <td><select data-acct="${i}" data-key="network_id" aria-label="${ENV_LABEL[row.env]} VPC"><option value="">VPC</option>
           ${nets.map(n => `<option value="${esc(n.vpc_id)}"${n.vpc_id === row.network_id ? " selected" : ""}>${esc(n.name || n.vpc_id)} · ${esc(n.vpc_id)}</option>`).join("")}
           ${row.network_id && !nets.some(n => n.vpc_id === row.network_id) ? `<option value="${esc(row.network_id)}" selected>${esc(row.network_id)}</option>` : ""}</select></td>
-        <td>${account ? `<span class="chip ok">AWS Inventory</span>` : `<span class="chip warn">Not in inventory</span>`}</td>`;
+        <td>${account ? `<span class="chip ok">AWS Inventory</span>` : row.account_id ? `<span class="chip warn">Not in inventory</span>` : `<span class="chip plain" title="Leave it empty for now; this environment waits until it is added">Not created yet</span>`}</td>`;
     }
 
     function azureRow(row, i) {
       return `<td><input type="text" data-acct="${i}" data-key="account_id" value="${esc(row.account_id)}" placeholder="Subscription ID" aria-label="${ENV_LABEL[row.env]} Azure subscription"></td>
         <td><input type="text" data-acct="${i}" data-key="region" value="${esc(row.region)}" placeholder="westeurope" aria-label="${ENV_LABEL[row.env]} Azure region"></td>
         <td><input type="text" data-acct="${i}" data-key="network_id" value="${esc(row.network_id)}" placeholder="VNet" aria-label="${ENV_LABEL[row.env]} VNet"></td>
-        <td><span class="chip plain">Manual · Azure Inventory planned</span></td>`;
+        <td><span class="chip plain">${row.account_id ? "Manual · Azure Inventory planned" : "Not created yet"}</span></td>`;
     }
 
     function useCaseOptions() {
@@ -233,8 +234,11 @@
             </fieldset>
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>Cloud account details</h2><p>One row per environment and cloud. AWS accounts, regions and VPCs come from AWS Inventory.</p></div>
-            ${aws.ready ? "" : '<span class="chip warn">AWS Inventory database not found</span>'}</div>
+          <section class="card"><div class="card-head"><div><h2>Cloud account details</h2><p>One row per environment and cloud. AWS accounts, regions and VPCs come from AWS Inventory.
+              Leave an environment empty if its account is not created yet: the earlier environments go ahead, and you add it here once it exists.</p></div>
+            <div class="actions">${aws.ready ? "" : '<span class="chip warn">AWS Inventory database not found</span>'}
+              <a class="button small" href="../aws-inventory/#/" target="_blank" rel="noopener">Add account in AWS Inventory</a>
+              <button type="button" class="button small" id="reload-accounts">Reload accounts</button></div></div>
             ${rows.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Cloud</th><th>Account / subscription</th><th>Region</th><th>VPC / VNet</th><th>Source</th></tr></thead>
             <tbody>${rows.map(row => { const i = state.cloud_accounts.indexOf(row); return `<tr class="account-row"><td>${envBadge(row.env)}</td><td><strong>${row.cloud === "aws" ? "AWS" : "Azure"}</strong></td>
               ${row.cloud === "aws" ? awsRow(row, i) : azureRow(row, i)}</tr>`; }).join("")}</tbody></table></div>`
@@ -304,6 +308,11 @@
         state.zones = state.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
         if (el.checked) state.zones.push({site: el.dataset.zone, zone: el.value});
       }));
+      $("#reload-accounts").addEventListener("click", async () => {
+        awsAccounts = null;
+        Object.assign(aws, await loadAws());
+        render();
+      });
       form.querySelectorAll("[data-acct]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", async () => {
         const row = state.cloud_accounts[+el.dataset.acct];
         row[el.dataset.key] = el.value;
@@ -356,7 +365,7 @@
     const data = await call(`/projects/${projectId}`);
     const p = data.project;
     const inScope = ENVS.filter(e => p.envs.includes(e));
-    const firstOpen = inScope.find(e => ["ready", "blocked", "raised"].includes(data.envs[e].state)) || inScope[0] || "dev";
+    const firstOpen = inScope.find(e => ["ready", "blocked", "raised", "waiting"].includes(data.envs[e].state)) || inScope[0] || "dev";
     const env = params.get("env") && p.envs.includes(params.get("env")) ? params.get("env") : firstOpen;
     const tab = TABS.some(([id]) => id === params.get("tab")) ? params.get("tab") : "readiness";
     const here = (changes = {}) => `#/project/${p.id}?` + new URLSearchParams({env, tab, ...changes}).toString();
@@ -407,7 +416,12 @@
     const fails = checks.filter(c => c.status === "fail");
     const acct = p.cloud_accounts.filter(a => a.env === env);
     const zones = p.zones.map(z => z.zone).join(", ");
-    box.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(300px,2fr)">
+    const waiting = data.envs[env].state === "waiting";
+    box.innerHTML = `${waiting ? `<div class="hint" style="margin-bottom:14px"><strong>The ${ENV_LABEL[env]} account is not created yet.</strong>
+        Carry on with the earlier environments. Once the account exists, add it in AWS Inventory and sync it, then choose it here.
+        <div class="actions" style="margin-top:8px"><a class="button small" href="../aws-inventory/#/" target="_blank" rel="noopener">Add account in AWS Inventory</a>
+        <a class="button small primary" href="#/project/${p.id}/edit">Choose the ${ENV_LABEL[env]} account</a></div></div>` : ""}
+    <div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(300px,2fr)">
       <section class="card env env-${env}"><div class="card-head"><h2>${ENV_TITLE[env]} readiness</h2>
         ${fails.length ? chip([`${fails.length} failing`, "bad"]) : chip(["Nothing blocking", "ok"])}</div>
         ${checksList(checks)}

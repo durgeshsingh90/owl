@@ -390,6 +390,9 @@ def next_step(project, envs):
             return f"Raise {label} change"
         if state == "raised":
             return f"Wait for {label} change to close"
+        if state == "waiting":
+            clouds = [catalog.CLOUD_LABELS[c] for c in project["clouds"] if c in ("aws", "azure")]
+            return f"Add the {label} {' / '.join(clouds)} account when it is created"
         if state == "blocked":
             fails = [c for c in envs[env]["checks"] if c["status"] == "fail"]
             return f"Fix {len(fails)} check{'s' if len(fails) != 1 else ''} for {label}"

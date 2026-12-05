@@ -77,8 +77,16 @@ def env_checks(project, env, settings, changes, use_case, extras=None):
         row = next((a for a in accounts if a["cloud"] == cloud), None)
         label = catalog.CLOUD_LABELS[cloud]
         ok = bool(row and row["account_id"].strip() and row["region"].strip())
-        out.append(check(f"E-{cloud.upper()}", f"{label} account and region for {catalog.ENV_LABELS[env]}", ok,
-                         f"{row['account_id']} · {row['region']}" if ok else "Missing"))
+        if ok:
+            detail = f"{row['account_id']} · {row['region']}"
+        elif row and row["account_id"].strip():
+            detail = "Choose the region"
+        else:
+            # Accounts are created as the project moves on (often dev and stage first); this is expected.
+            detail = (f"Not created yet. When the {catalog.ENV_LABELS[env]} account exists, add it to AWS Inventory and "
+                      "choose it in Edit project." if cloud == "aws" else
+                      f"Not created yet. Add the subscription in Edit project when it exists.")
+        out.append(check(f"E-{cloud.upper()}", f"{label} account and region for {catalog.ENV_LABELS[env]}", ok, detail))
         if cloud == "aws" and ok:
             found = inventory.aws_account(row["account_id"].strip())
             if found is None:
@@ -159,4 +167,7 @@ def env_state(project, env, checks, changes):
         return "done"
     if any(c["status"] in catalog.OPEN_STATUSES for c in mine):
         return "raised"
+    if any(c["id"] in ("E-AWS", "E-AZURE") and c["status"] == "fail" and c["detail"].startswith("Not created yet")
+           for c in checks):
+        return "waiting"  # the account for this environment does not exist yet; earlier ones can go ahead
     return "blocked" if any(c["status"] == "fail" for c in checks) else "ready"

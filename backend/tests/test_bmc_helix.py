@@ -104,6 +104,24 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(self.checks(data, "stage")["E-GATE"]["status"], "fail")
         self.assertTrue(data["to_confirm"])  # UC-7's rule sets
 
+    def test_accounts_added_as_they_are_created(self):
+        accounts = [{"env": e, "cloud": "aws", "account_id": a, "region": "eu-west-1", "source": "aws_inventory"}
+                    for e, a in (("dev", DEV), ("stage", STAGE))]
+        p = self.create(cloud_accounts=accounts + [{"env": "mtf", "cloud": "aws"}])
+        self.assertEqual(p["envs"]["dev"]["state"], "ready")
+        self.assertEqual(p["envs"]["mtf"]["state"], "waiting")
+        self.assertEqual(p["envs"]["prod"]["state"], "waiting")
+        aws = next(c for c in p["envs"]["prod"]["checks"] if c["id"] == "E-AWS")
+        self.assertIn("Not created yet", aws["detail"])
+        listed = next(x for x in self.client.get(f"{API}/projects").json()["projects"] if x["id"] == p["project"]["id"])
+        self.assertEqual(listed["next"], "Raise Dev change")
+        # Later the MTF and prod accounts exist: add them and they stop waiting.
+        later = accounts + [{"env": e, "cloud": "aws", "account_id": a, "region": "eu-west-1", "source": "aws_inventory"}
+                            for e, a in (("mtf", MTF), ("prod", PROD))]
+        r = self.client.put(f"{API}/projects/{p['project']['id']}", json=project_body(cloud_accounts=later))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotEqual(r.json()["envs"]["prod"]["state"], "waiting")
+
     def test_missing_details_block(self):
         data = self.create(summary="", tech_assets=[], product_uuid="not-a-uuid")
         dev = self.checks(data, "dev")
