@@ -124,6 +124,24 @@
     if (projectId) project = (await call(`/projects/${projectId}`)).project;
     const state = JSON.parse(JSON.stringify(project));
     state.onprem_services = state.onprem_services || [];
+    // What is typed is kept in this browser until it is saved, so a reload or a closed tab loses nothing.
+    const draftKey = `bmc-helix:draft:${projectId || "new"}`, base = project.updated_at || "";
+    accountRows();  // the blank account rows the form adds, so an untouched form is not a draft
+    const initial = JSON.stringify(state);
+    let restored = null;
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey) || "null");
+      if (draft && draft.base === base && draft.state) { Object.assign(state, draft.state); restored = draft.at; }
+      else if (draft) localStorage.removeItem(draftKey);
+    } catch { /* storage off: the form still works */ }
+    const saveDraft = () => {
+      try {
+        const now = JSON.stringify(state);
+        if (now === initial) localStorage.removeItem(draftKey);
+        else localStorage.setItem(draftKey, JSON.stringify({base, at: new Date().toISOString(), state: JSON.parse(now)}));
+      } catch { /* storage full or off */ }
+    };
+    const dropDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
     const limit = cat.settings.summary_words || 80;
     await Promise.all(state.cloud_accounts.filter(a => a.cloud === "aws").map(a => loadNetworks(a.account_id)));
 
@@ -176,6 +194,7 @@
       view.innerHTML = `
         <a class="back" href="${projectId ? `#/project/${projectId}` : "#/"}">‹ ${projectId ? "Back to project" : "Projects"}</a>
         <div class="head"><div><h1>${projectId ? "Edit project" : "New project"}</h1><p>Nothing is saved until you press ${projectId ? "Save changes" : "Create project"}. Readiness is checked on the project page.</p></div></div>
+        ${restored ? `<div class="notice" id="draft-note">Restored what you had filled in before the page was reloaded (${esc(new Date(restored).toLocaleString(undefined, {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}). Nothing is saved to the project until you press ${projectId ? "Save changes" : "Create project"}. <button type="button" class="link-button" id="discard-draft">Discard and start again</button></div>` : ""}
         <div id="form-error"></div>
         <form id="project-form" class="form" novalidate>
           <section class="card"><h2>Program &amp; product</h2><div class="form-grid">
@@ -200,12 +219,16 @@
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
             <fieldset><legend>Clouds involved</legend><div class="toggles">${cat.clouds.map(c =>
               `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
-            ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) ? `<fieldset><legend>On-prem zones involved</legend><div class="grid">${cat.zones.map(s => `<div class="site"><strong>${esc(s.label)}</strong>
-              <div class="toggles">${s.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(s.site)}" value="${esc(z)}"${zoneOn(s.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div></fieldset>` : ""}
-            <fieldset><legend>Shared services involved <small style="font-weight:400" class="muted">from On-prem Inventory</small></legend>
+            <fieldset><legend>On-prem shared services involved <small style="font-weight:400" class="muted">from On-prem Inventory; their zones come with them</small></legend>
               ${onprem.services.length ? `<div class="toggles">${onprem.services.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location)}</small>` : ""}</label>`).join("")}</div>`
-                : '<p class="muted" style="margin:0">No services yet. <a href="../onprem-inventory/#/upload">Upload one in On-prem Inventory</a>.</p>'}</fieldset>
-            <fieldset><legend>Shared services involved</legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
+                : '<p class="muted" style="margin:0">No shared services yet. <a href="../onprem-inventory/#/upload">Upload their JSON in On-prem Inventory</a>.</p>'}
+              ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) || state.zones.length ? `<details class="zones-detail"${state.zones.length && !state.onprem_services.length ? " open" : ""}>
+                <summary><span class="muted">On-prem zones:</span> ${state.zones.length ? esc(state.zones.map(z => `${(cat.zones.find(x => x.site === z.site) || {}).label || z.site} ${z.zone}`).join(", ")) : '<span class="muted">none yet</span>'} <span class="link-button" style="text-decoration:none">change</span></summary>
+                <div class="grid" style="margin-top:10px">${cat.zones.map(x => `<div class="site"><strong>${esc(x.label)}</strong>
+                  <div class="toggles">${x.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(x.site)}" value="${esc(z)}"${zoneOn(x.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div>
+                <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
+            </fieldset>
+            <fieldset><legend>Other services involved <small style="font-weight:400" class="muted">DNS, firewall, Transit Gateway…</small></legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
               `<label class="toggle"><input type="checkbox" data-scope="shared_services" value="${esc(s)}"${state.shared_services.includes(s) ? " checked" : ""}>${esc(s)}</label>`).join("")}
               <label class="toggle"><input type="text" id="other-service" placeholder="Other service, press Enter" aria-label="Other shared service" style="min-height:30px;border:0;padding:0;width:200px"></label></div></fieldset>
           </section>
@@ -259,17 +282,20 @@
         if (!el.checked) state[el.dataset.scope] = list.filter(v => v !== el.value);
         if (el.dataset.scope !== "shared_services") render();
       }));
+      const zonesOf = slug => {
+        const el = form.querySelector(`[data-svc="${CSS.escape(slug)}"]`);
+        return el && el.dataset.site ? (el.dataset.zoneOf || "").split(",").filter(Boolean).map(zone => ({site: el.dataset.site, zone})) : [];
+      };
       form.querySelectorAll("[data-svc]").forEach(el => el.addEventListener("change", () => {
+        const before = state.onprem_services.flatMap(zonesOf);
         state.onprem_services = state.onprem_services.filter(s => s !== el.dataset.svc);
-        if (el.checked) {
-          state.onprem_services.push(el.dataset.svc);
-          // The service's zones come with it: tick On-prem and each zone (untick the ones not used).
-          if (!state.clouds.includes("onprem")) state.clouds.push("onprem");
-          const site = el.dataset.site;
-          (el.dataset.zoneOf || "").split(",").filter(Boolean).forEach(zone => {
-            if (site && !state.zones.some(z => z.site === site && z.zone === zone)) state.zones.push({site, zone});
-          });
-        }
+        if (el.checked) state.onprem_services.push(el.dataset.svc);
+        // A service's zones come with it and go with it (unless another chosen service is in the same zone).
+        const after = state.onprem_services.flatMap(zonesOf);
+        const key = z => `${z.site}|${z.zone}`, keep = new Set(after.map(key)), was = new Set(before.map(key));
+        state.zones = state.zones.filter(z => keep.has(key(z)) || !was.has(key(z)));
+        after.forEach(z => { if (!state.zones.some(x => key(x) === key(z))) state.zones.push(z); });
+        if (state.onprem_services.length && !state.clouds.includes("onprem")) state.clouds.push("onprem");
         render();
       }));
       form.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
@@ -304,12 +330,19 @@
           const body = {...state, cloud_accounts: accountRows()};
           delete body.id; delete body.code; delete body.created_at; delete body.updated_at;
           const saved = projectId ? await call(`/projects/${projectId}`, "PUT", body) : await call("/projects", "POST", body);
+          dropDraft();
           location.hash = `#/project/${saved.project.id}`;
         } catch (error) {
           showError($("#form-error"), error);
           button.disabled = false;
         }
       });
+      form.addEventListener("input", saveDraft);
+      form.addEventListener("change", saveDraft);
+      saveDraft();
+      const discard = $("#discard-draft");
+      if (discard) discard.addEventListener("click", () => { dropDraft(); restored = null; Object.keys(state).forEach(k => delete state[k]); Object.assign(state, JSON.parse(initial)); render(); });
+      view.querySelectorAll("a.button[href], a.back").forEach(a => { if (a.textContent.trim() === "Cancel") a.addEventListener("click", dropDraft); });
     }
 
     render();
