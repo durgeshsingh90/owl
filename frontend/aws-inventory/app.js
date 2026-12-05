@@ -1391,7 +1391,7 @@
     });
     const titles = {search: "Search", resource: "Resource", accounts: "Accounts & permissions", changes: "Changes", sync: "Sync",
       compare: "Compare accounts", projects: "Projects", settings: "Settings"};
-    document.title = `OWL · AWS Inventory · ${titles[page] || "Overview"}`;
+    document.title = "AWS Inventory";
     stopPolling();
     const params = new URLSearchParams(query || "");
     try {

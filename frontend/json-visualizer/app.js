@@ -159,9 +159,9 @@
     $("#home").hidden = JV.screen !== "home";
     $("#workspace").hidden = JV.screen !== "doc";
     $("#diff").hidden = JV.screen !== "diff";
-    if (JV.screen === "home") { document.title = "OWL · JSON Visualizer"; return JV.renderHome(); }
-    if (JV.screen === "diff") { document.title = "Compare · OWL JSON Visualizer"; return JV.renderDiff(); }
-    document.title = `${doc.name} · OWL JSON Visualizer`;
+    if (JV.screen === "home") { document.title = "JSON Visualizer"; return JV.renderHome(); }
+    if (JV.screen === "diff") { document.title = "Compare · JSON Visualizer"; return JV.renderDiff(); }
+    document.title = `${doc.name} · JSON Visualizer`;
     JV.setHighlight(doc);
     renderOutline(doc);
     renderStatus(doc);

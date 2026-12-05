@@ -909,7 +909,7 @@
       else if (parts[0] === "patterns") await patternsPage(params);
       else if (parts[0] === "connections") await connectionsPage();
       else await projectsPage();
-      document.title = `OWL · BMC Helix · ${nav[0].toUpperCase() + nav.slice(1)}`;
+      document.title = "BMC Helix";
     } catch (error) { failed(error); }
   }
 
