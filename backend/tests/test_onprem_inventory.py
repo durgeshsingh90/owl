@@ -153,6 +153,10 @@ class OnpremInventoryTest(unittest.TestCase):
         self.client.post(f"{API}/upload", json=body(her))
         got = self.client.get(f"{API}/services/heracles").json()
         self.assertEqual(got["location"], "US Traditional › DMZ-1")
+        self.client.post(f"{API}/upload", json=body({"application": "Axo Manager", "environments": {"prod": {"del": {"ip": "192.0.2.40"}}}}))
+        self.assertEqual(self.client.get(f"{API}/services/axon-manager").json()["location"], "")
+        self.client.post(f"{API}/upload", json=body({"application": "DCaaS360", "environments": {"dev": {"deployment": "x"}}}))
+        self.assertEqual(self.client.get(f"{API}/services/dcaas360").json()["location"], "US Traditional › DMZ-1")
 
     def test_delete_needs_confirmation(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))

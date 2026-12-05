@@ -51,9 +51,10 @@ MAX_BYTES = 5 * 1024 * 1024
 # Where a service lives when its first file is uploaded; change it on the service's page.
 # A service can span several zones of one site: zone holds them comma-separated ("EZ1,EZ2,EZ3").
 KNOWN_LOCATIONS = {"das": ("us_traditional", "DMZ-4"), "akms": ("us_traditional", "DMZ-4"),
-                   "apigw": ("us_central", "EZ1,EZ2,EZ3"), "heracles": ("us_traditional", "DMZ-1")}
+                   "apigw": ("us_central", "EZ1,EZ2,EZ3"), "heracles": ("us_traditional", "DMZ-1"),
+                   "dcaas360": ("us_traditional", "DMZ-1")}
 # Names with no (ABC) suffix that have a short id.
-NAME_SLUGS = {"heracles web authentication": "heracles"}
+NAME_SLUGS = {"heracles web authentication": "heracles", "axo manager": "axon-manager", "axon manager": "axon-manager"}
 
 
 def zones():
