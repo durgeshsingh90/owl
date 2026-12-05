@@ -136,6 +136,8 @@ def connection():
                     conn.execute(f"ALTER TABLE services ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if "platform" not in columns:
                 conn.execute("ALTER TABLE services ADD COLUMN platform TEXT NOT NULL DEFAULT 'onprem'")
+            if "removed_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(documents)")}:
+                conn.execute("ALTER TABLE documents ADD COLUMN removed_at TEXT NOT NULL DEFAULT ''")
             yield conn
     finally:
         conn.close()
@@ -350,7 +352,7 @@ def services():
     with connection() as db:
         rows = db.execute(
             "SELECT s.*, v.version, v.uploaded_at, v.content, (SELECT COUNT(*) FROM versions WHERE service_id = s.id) AS versions, "
-            "(SELECT COUNT(*) FROM documents WHERE service_id = s.id) AS document_count "
+            "(SELECT COUNT(*) FROM documents WHERE service_id = s.id AND removed_at = '') AS document_count "
             "FROM services s LEFT JOIN versions v ON v.service_id = s.id AND v.version = "
             "(SELECT MAX(version) FROM versions WHERE service_id = s.id) ORDER BY s.name").fetchall()
     out, names = [], aws_names() if any(r["platform"] == "aws" for r in rows) else {}
@@ -373,7 +375,7 @@ def service(slug):
             "SELECT id, version, filename, sha256, note, added, removed, changed, uploaded_at FROM versions "
             "WHERE service_id = ? ORDER BY version DESC", (s["id"],))]
     return {"slug": s["slug"], "name": s["name"], **placed(s, aws_names() if s["platform"] == "aws" else {}),
-            "documents": documents(s["slug"]),
+            "documents": documents(s["slug"]), "removed_documents": documents(s["slug"], removed=True),
             "data": json.loads(current["content"]) if current else {},
             "version": current["version"] if current else 0, "uploaded_at": current["uploaded_at"] if current else None,
             "versions": versions}
@@ -469,7 +471,7 @@ def search(q, limit=50):
         rows = db.execute("SELECT s.*, v.content FROM services s LEFT JOIN versions v ON v.service_id = s.id AND v.version = "
                           "(SELECT MAX(version) FROM versions WHERE service_id = s.id)").fetchall()
         docs = {}
-        for r in db.execute("SELECT service_id, filename FROM documents"):
+        for r in db.execute("SELECT service_id, filename FROM documents WHERE removed_at = ''"):
             docs.setdefault(r["service_id"], []).append(r["filename"])
     names = aws_names() if any(r["platform"] == "aws" for r in rows) else {}
     out = []
@@ -512,6 +514,10 @@ def add_document(slug, filename, raw: bytes, note=""):
             raise LookupError("Service not found.")
         same = db.execute("SELECT * FROM documents WHERE service_id = ? AND sha256 = ?", (s["id"], sha)).fetchone()
         if same:
+            if same["removed_at"]:  # uploading a PDF that was removed brings the kept copy back
+                db.execute("UPDATE documents SET removed_at = '' WHERE id = ?", (same["id"],))
+                return {**document_row(db.execute("SELECT * FROM documents WHERE id = ?", (same["id"],)).fetchone()),
+                        "duplicate": False, "restored": True}
             return {**document_row(same), "duplicate": True}
         stamp = now()
         folder = copies_folder() / slug / "documents"
@@ -531,10 +537,11 @@ def document_row(r):
             "sha256": r["sha256"]}
 
 
-def documents(slug):
+def documents(slug, removed=False):
     with connection() as db:
         rows = db.execute("SELECT d.* FROM documents d JOIN services s ON s.id = d.service_id WHERE s.slug = ? "
-                          "ORDER BY d.uploaded_at DESC, d.id DESC", (slug,)).fetchall()
+                          f"AND d.removed_at {'!=' if removed else '='} '' ORDER BY d.uploaded_at DESC, d.id DESC",
+                          (slug,)).fetchall()
     return [document_row(r) for r in rows]
 
 
@@ -547,9 +554,15 @@ def document_file(doc_id):
 
 
 def delete_document(doc_id):
-    """Takes the PDF off the service's page; the file itself stays on disk, like old JSON copies."""
+    """Takes the PDF off the service's page. Nothing is erased: the file stays on disk and the entry can be
+    restored, because an accidental click on the cross must cost nothing."""
     with connection() as db:
-        return db.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount > 0
+        return db.execute("UPDATE documents SET removed_at = ? WHERE id = ? AND removed_at = ''", (now(), doc_id)).rowcount > 0
+
+
+def restore_document(doc_id):
+    with connection() as db:
+        return db.execute("UPDATE documents SET removed_at = '' WHERE id = ? AND removed_at != ''", (doc_id,)).rowcount > 0
 
 
 def match_documents(filenames, pending=()):

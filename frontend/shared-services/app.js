@@ -308,6 +308,8 @@
           || '<span class="muted">No PDF yet.</span>'}
         <label class="button small attach">Attach PDF<input type="file" id="attach" accept=".pdf,application/pdf" multiple hidden></label>
         <span id="doc-msg"></span>
+        ${(s.removed_documents || []).length ? `<details class="removed-docs"><summary>Removed PDFs (${s.removed_documents.length})</summary>
+          ${s.removed_documents.map(d => `<span class="doc removed">${PDF_ICON}<span>${esc(d.filename)}</span><button type="button" class="button small" data-doc-restore="${d.id}">Restore</button></span>`).join("")}</details>` : ""}
       </section>
       <nav class="tabs" role="tablist"><a role="tab" href="${link({})}" aria-selected="${tab === "details"}">Details${envs.length ? ` · ${envs.length} environment${envs.length === 1 ? "" : "s"}` : ""}</a>
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}</a></nav>
@@ -338,8 +340,17 @@
       } catch (e) { showError(box, e); }
     });
     view.querySelectorAll("[data-doc-remove]").forEach(b => b.addEventListener("click", async () => {
-      if (!confirm("Remove this PDF from the service? The file stays on disk.")) return;
-      try { await call(`/documents/${b.dataset.docRemove}`, "DELETE"); await servicePage(slug, params); }
+      // No pop-up: nothing is erased, so a slip of the mouse is undone with one click.
+      try {
+        await call(`/documents/${b.dataset.docRemove}`, "DELETE");
+        await servicePage(slug, params);
+        const name = b.getAttribute("aria-label").replace(/^Remove /, "");
+        $("#doc-msg").innerHTML = `<span class="chip warn">Removed ${esc(name)}</span> <button type="button" class="link-button" id="undo-doc">Undo</button>`;
+        $("#undo-doc").addEventListener("click", async () => { await call(`/documents/${b.dataset.docRemove}/restore`, "POST"); await servicePage(slug, params); });
+      } catch (e) { showError($("#doc-msg"), e); }
+    }));
+    view.querySelectorAll("[data-doc-restore]").forEach(b => b.addEventListener("click", async () => {
+      try { await call(`/documents/${b.dataset.docRestore}/restore`, "POST"); await servicePage(slug, params); }
       catch (e) { showError($("#doc-msg"), e); }
     }));
     const loc = $("#loc");

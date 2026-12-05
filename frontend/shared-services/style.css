@@ -267,3 +267,6 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 /* The rail stays in view while the page scrolls, so the theme switch at its foot is always reachable. */
 @media (min-width:901px){.shell{flex-wrap:nowrap}.rail{position:sticky;top:0;height:100vh;overflow-y:auto;flex:0 0 240px}}
 .rail-foot #theme-toggle{display:inline-flex;align-items:center;gap:6px}
+
+.removed-docs{flex-basis:100%;margin-top:6px;font-size:13px;color:var(--muted)}
+.removed-docs .doc.removed{display:inline-flex;align-items:center;gap:8px;margin:6px 10px 0 0;opacity:.8}

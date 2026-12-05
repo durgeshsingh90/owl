@@ -249,7 +249,20 @@ class OnpremInventoryTest(unittest.TestCase):
                                                                    "pending": [["das", "DAS-TAD (1).pdf"]]}).json()["matches"]
         self.assertEqual(matches, {"API-Gateway-TAD.pdf": "apigw", "das-tad.pdf": "das", "other.pdf": None})
         self.assertEqual(self.client.delete(f"{API}/documents/{doc['id']}").status_code, 200)
-        self.assertEqual(self.client.get(f"{API}/services/apigw/documents").json()["documents"], [])
+        listed = self.client.get(f"{API}/services/apigw/documents").json()
+        self.assertEqual(listed["documents"], [])
+        self.assertEqual([d["id"] for d in listed["removed"]], [doc["id"]])  # nothing is erased
+        self.assertEqual(self.client.get(f"{API}/services").json()["services"][0]["documents"], 0)
+        self.assertEqual(self.client.get(f"{API}/documents/{doc['id']}").content, pdf)  # the file is still there
+        self.assertEqual(self.client.delete(f"{API}/documents/{doc['id']}").status_code, 404)  # not twice
+        self.assertEqual(self.client.post(f"{API}/documents/{doc['id']}/restore").status_code, 200)
+        self.assertEqual(len(self.client.get(f"{API}/services/apigw").json()["documents"]), 1)
+        self.assertEqual(self.client.post(f"{API}/documents/{doc['id']}/restore").status_code, 404)
+        # Removed, then the same PDF is uploaded again: the kept copy comes back instead of a second one.
+        self.client.delete(f"{API}/documents/{doc['id']}")
+        back = self.client.post(f"{API}/services/apigw/documents?filename=again.pdf", content=pdf).json()
+        self.assertEqual((back["id"], back["duplicate"], back.get("restored")), (doc["id"], False, True))
+        self.assertEqual(len(self.client.get(f"{API}/services/apigw").json()["documents"]), 1)
 
     def test_search_any_value(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))

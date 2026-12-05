@@ -174,7 +174,7 @@ def put_location(slug: str, value: Location):
 def list_documents(slug: str):
     if store.service(slug) is None:
         raise HTTPException(404, "Service not found.")
-    return {"documents": store.documents(slug)}
+    return {"documents": store.documents(slug), "removed": store.documents(slug, removed=True)}
 
 
 @router.post("/services/{slug}/documents")
@@ -203,6 +203,13 @@ def open_document(doc_id: int, download: bool = False):
 def remove_document(doc_id: int):
     if not store.delete_document(doc_id):
         raise HTTPException(404, "Document not found.")
+    return {"ok": True}
+
+
+@router.post("/documents/{doc_id}/restore")
+def restore_document(doc_id: int):
+    if not store.restore_document(doc_id):
+        raise HTTPException(404, "Nothing to restore.")
     return {"ok": True}
 
 
