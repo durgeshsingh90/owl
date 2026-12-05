@@ -158,6 +158,35 @@ class OnpremInventoryTest(unittest.TestCase):
         self.client.post(f"{API}/upload", json=body({"application": "DCaaS360", "environments": {"dev": {"deployment": "x"}}}))
         self.assertEqual(self.client.get(f"{API}/services/dcaas360").json()["location"], "US Traditional › DMZ-1")
 
+    def test_batch_upload(self):
+        das = {"application": "Example Attestation Service (DAS)", "environments": {"dev": {"app_ip": "192.0.2.1"}}}
+        gw = {"application": "Example Gateway (APIGW)", "environments": {"prod": {"ip": "192.0.2.2"}}}
+        files = [{"filename": "das.json", "text": json.dumps(das)}, {"filename": "gw.json", "text": json.dumps(gw)},
+                 {"filename": "bad.json", "text": "{not json"}, {"filename": "das2.json", "text": json.dumps(das)}]
+        got = self.client.post(f"{API}/preview-batch", json={"files": files}).json()["files"]
+        self.assertEqual([f["ok"] for f in got], [True, True, False, False])
+        self.assertEqual([f.get("status") for f in got[:2]], ["new", "new"])
+        self.assertIn("Same service (das)", got[3]["error"])
+        # One bad file and nothing is saved.
+        refused = self.client.post(f"{API}/upload-batch", json={"files": files[:3], "note": "batch"})
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(self.client.get(f"{API}/services").json()["services"], [])
+        saved = self.client.post(f"{API}/upload-batch", json={"files": files[:2], "note": "batch"}).json()["files"]
+        self.assertEqual([(f["slug"], f["version"], f["saved"]) for f in saved], [("das", 1, True), ("apigw", 1, True)])
+        # A re-upload of both: one identical, one changed.
+        gw["environments"]["prod"]["ip"] = "192.0.2.3"
+        files[1]["text"] = json.dumps(gw)
+        again = self.client.post(f"{API}/upload-batch", json={"files": files[:2]}).json()["files"]
+        self.assertEqual([(f["status"], f["saved"]) for f in again], [("identical", False), ("changed", True)])
+        self.assertEqual(self.client.post(f"{API}/preview-batch", json={"files": []}).status_code, 422)
+        hist = self.client.get(f"{API}/services/apigw/history").json()["versions"]
+        self.assertEqual([h["version"] for h in hist], [2, 1])
+        self.assertEqual(hist[0]["changes"], [{"kind": "changed", "path": "environments.prod.ip", "old": "192.0.2.2", "new": "192.0.2.3"}])
+        self.assertTrue(hist[0]["uploaded_at"])
+        recent = self.client.get(f"{API}/recent").json()["uploads"]
+        self.assertEqual([(r["slug"], r["version"]) for r in recent][0], ("apigw", 2))
+        self.assertEqual(len(recent), 3)
+
     def test_delete_needs_confirmation(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))
         self.assertEqual(self.client.delete(f"{API}/services/eas").status_code, 400)

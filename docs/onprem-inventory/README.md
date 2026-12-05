@@ -18,3 +18,14 @@ Service (AKMS), both in US Traditional › DMZ-4. Open http://127.0.0.1:8771/onp
 
 Code: `backend/app/onprem/` (store, diff), `backend/app/api/onprem_inventory.py`, `frontend/onprem-inventory/`,
 `backend/tests/test_onprem_inventory.py`. Database: `backend/data/onprem-inventory.db` (`OWL_ONPREM_DB_PATH`).
+
+## Upload, history and copying (Dec 2026)
+- **One upload page** (`#/upload`) takes one file or many at once (choose or drop). Each file is matched to its service by
+  its `application` name: new service, identical (nothing saved), or changed (every added, removed and changed value shown).
+  Files that can't be read, or two files for one service, are left out; the rest can be saved together.
+  API: `POST /preview-batch`, `POST /upload-batch` (`{files: [{filename, text}], note}`); nothing is saved if any chosen file fails.
+- **History**: every upload is a version with its upload date, file name, note, a copy of the exact file, and its changes.
+  Service page › History shows them all newest first; All services shows the latest uploads across services.
+  API: `GET /services/{slug}/history`, `GET /recent?limit=`.
+- **Rail** lists every shared service, grouped by site. **Copy buttons** on every value, every list (All), each
+  environment's IPs, the service id and the JSON.

@@ -212,6 +212,42 @@ def save(raw: bytes, filename, note="", slug=None):
     return {**info, "saved": True, "version": version}
 
 
+
+MAX_FILES = 50
+
+
+def preview_many(files):
+    """Preview several files at once: [(filename, raw, slug|None)] -> one entry per file, in order.
+    A file that can't be read, or a second file for the same service, gets an error instead."""
+    if not files:
+        raise ValueError("Choose at least one JSON file.")
+    if len(files) > MAX_FILES:
+        raise ValueError(f"Upload at most {MAX_FILES} files at once.")
+    out, seen = [], {}
+    for filename, raw, slug in files:
+        try:
+            item = {"filename": filename, "ok": True, **preview(raw, slug)}
+            item.pop("sha256", None)
+        except ValueError as error:
+            out.append({"filename": filename, "ok": False, "error": str(error)})
+            continue
+        if item["slug"] in seen:
+            item = {"filename": filename, "ok": False, "slug": item["slug"], "name": item["name"],
+                    "error": f"Same service ({item['slug']}) as {seen[item['slug']]}; upload one file per service."}
+        else:
+            seen[item["slug"]] = filename
+        out.append(item)
+    return out
+
+
+def save_many(files, note=""):
+    """Save several files. Every file is checked first; if any can't be saved, nothing is saved."""
+    checked = preview_many(files)
+    bad = [f"{c['filename']}: {c['error']}" for c in checked if not c["ok"]]
+    if bad:
+        raise ValueError("Nothing was saved. " + " | ".join(bad))
+    return [save(raw, filename, note, slug) | {"filename": filename} for filename, raw, slug in files]
+
 def services():
     with connection() as db:
         rows = db.execute(
@@ -256,6 +292,29 @@ def version_detail(slug, version):
     out["changes"] = changes
     return out
 
+
+
+def history(slug):
+    """Every version of a service, newest first, each with its upload date and what it changed."""
+    with connection() as db:
+        s = db.execute("SELECT id FROM services WHERE slug = ?", (slug,)).fetchone()
+        if s is None:
+            return None
+        rows = [dict(r) for r in db.execute(
+            "SELECT id, version, filename, note, added, removed, changed, uploaded_at FROM versions WHERE service_id = ? "
+            "ORDER BY version DESC", (s["id"],))]
+        for r in rows:
+            r["changes"] = [dict(c) for c in db.execute(
+                "SELECT kind, path, old, new FROM version_changes WHERE version_id = ? ORDER BY rowid", (r.pop("id"),))]
+    return rows
+
+
+def recent(limit=30):
+    """The latest uploads across all services, newest first."""
+    with connection() as db:
+        return [dict(r) for r in db.execute(
+            "SELECT s.slug, s.name, v.version, v.filename, v.note, v.added, v.removed, v.changed, v.uploaded_at "
+            "FROM versions v JOIN services s ON s.id = v.service_id ORDER BY v.uploaded_at DESC, v.id DESC LIMIT ?", (limit,))]
 
 def copy_path(slug, version):
     with connection() as db:

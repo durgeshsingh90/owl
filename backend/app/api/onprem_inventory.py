@@ -19,6 +19,23 @@ def raw(value: Upload):
     return value.text.encode("utf-8")
 
 
+class BatchFile(BaseModel):
+    filename: str = Field(min_length=1, max_length=300)
+    text: str = Field(max_length=store.MAX_BYTES)
+    slug: str | None = Field(None, pattern=r"^[a-z0-9-]{1,40}$")
+
+
+class Batch(BaseModel):
+    files: list[BatchFile] = Field(min_length=1, max_length=store.MAX_FILES)
+    note: str = Field("", max_length=1000)
+
+
+def batch_files(value: Batch):
+    if sum(len(f.text) for f in value.files) > 10 * store.MAX_BYTES:
+        raise HTTPException(400, f"The files together are larger than {10 * store.MAX_BYTES // 1024 // 1024} MB; upload them in parts.")
+    return [(f.filename, f.text.encode("utf-8"), f.slug) for f in value.files]
+
+
 @router.get("/services")
 def list_services():
     return {"services": store.services()}
@@ -40,12 +57,43 @@ def upload(value: Upload):
         raise HTTPException(400, str(error))
 
 
+@router.post("/preview-batch")
+def preview_batch(value: Batch):
+    """Several files at once; one entry per file, with an error for a file that can't be saved."""
+    try:
+        return {"files": store.preview_many(batch_files(value))}
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+
+
+@router.post("/upload-batch")
+def upload_batch(value: Batch):
+    """Save several files; nothing is saved if any of them can't be."""
+    try:
+        return {"files": store.save_many(batch_files(value), value.note)}
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+
+
 @router.get("/services/{slug}")
 def get_service(slug: str):
     found = store.service(slug)
     if found is None:
         raise HTTPException(404, "Service not found.")
     return found
+
+
+@router.get("/recent")
+def recent_uploads(limit: int = Query(30, ge=1, le=200)):
+    return {"uploads": store.recent(limit)}
+
+
+@router.get("/services/{slug}/history")
+def get_history(slug: str):
+    found = store.history(slug)
+    if found is None:
+        raise HTTPException(404, "Service not found.")
+    return {"versions": found}
 
 
 @router.get("/services/{slug}/versions/{version}")

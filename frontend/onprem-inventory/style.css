@@ -171,4 +171,32 @@ details.set .body{border-top:1px solid var(--line-soft);padding:6px 12px 14px}
 .ch-removed td:first-child{border-left:3px solid var(--bad)}
 .ch-changed td:first-child{border-left:3px solid var(--warn)}
 .drop{display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px;border:1.5px dashed var(--line-strong);border-radius:12px;background:var(--raised);text-align:center;cursor:pointer}
+.drop.over{border-color:var(--accent);background:var(--soft)}
 pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:14px;max-height:520px;overflow:auto;font:12.5px/1.5 var(--mono)}
+
+/* Rail: every shared service, grouped by site. */
+.rail-services{display:flex;flex-direction:column;gap:1px;overflow-y:auto;max-height:52vh}
+.rail-sub{margin:8px 12px 2px;font-size:11.5px;color:var(--rail-muted)}
+.rail-services a{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 12px;border-radius:8px;color:var(--rail-text);text-decoration:none;font-size:13.5px;white-space:nowrap}
+.rail-services a .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rail-services a small{color:var(--rail-muted);font-size:11.5px;flex:none}
+.rail-services a:hover{background:#ffffff12}
+.rail-services a[aria-current="page"]{background:var(--rail-active);color:#fff;font-weight:600}
+
+/* Copy buttons. */
+.copy{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:3px 5px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle;line-height:1}
+.copy:hover,.copy:focus-visible{color:var(--accent);border-color:var(--line-strong);background:var(--surface)}
+.copy.wide{padding:5px 9px;border-color:var(--line-strong);font-size:12px;font-weight:600;color:var(--text)}
+.copy.done{color:var(--ok);border-color:var(--ok)}
+.copy.done span::after{content:" ✓"}
+.copy.failed{color:var(--bad);border-color:var(--bad)}
+.chip .copy{margin-left:2px;padding:1px 3px}
+.val{display:inline-flex;align-items:center;flex-wrap:wrap}
+
+/* Version history timeline. */
+.timeline{list-style:none;margin:0;padding:0 0 0 18px;border-left:2px solid var(--line);display:flex;flex-direction:column;gap:18px}
+.timeline li{position:relative;display:flex;flex-direction:column;gap:10px}
+.timeline li::before{content:"";position:absolute;left:-25px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--surface)}
+.timeline li.focus{background:var(--soft);border-radius:10px;padding:10px 12px;margin-left:-12px}
+.tl-head{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.tl-note{margin:0;color:var(--muted)}
