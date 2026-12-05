@@ -169,3 +169,8 @@ details.set .body{border-top:1px solid var(--line-soft);padding:6px 12px 14px}
 .zones-detail summary::-webkit-details-marker{display:none}
 .svc-group{display:flex;flex-direction:column;gap:8px;margin-top:6px}
 .svc-group strong{font-size:13px}
+
+/* Boxes left empty that a project needs */
+input.invalid,select.invalid,textarea.invalid{border-color:var(--bad)!important;box-shadow:0 0 0 3px var(--bad-bg)}
+fieldset.invalid{border-color:var(--bad)}
+fieldset.invalid legend{color:var(--bad)}

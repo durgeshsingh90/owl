@@ -123,6 +123,42 @@ class ChangeUpdate(BaseModel):
     notes: str | None = Field(None, max_length=5000)
 
 
+class ChangeDetails(BaseModel):
+    """What every change for an approved pattern carries: program, product, tech assets, owner."""
+    program_name: str = Field("", max_length=300)
+    product_name: str = Field("", max_length=300)
+    product_type: str = Field("", max_length=100)
+    product_id: str = Field("", max_length=100)
+    product_uuid: str = Field("", max_length=100)
+    reference: str = Field("", max_length=200)
+    change_owner: str = Field("", max_length=200)
+    justification: str = Field("", max_length=5000)
+    tech_assets: list[TechAsset] = Field(default_factory=list, max_length=50)
+
+
+DETAIL_FIELDS = ("program_name", "product_name", "product_type", "product_id", "product_uuid",
+                 "reference", "change_owner", "justification")
+
+
+def pattern_details(use_case):
+    try:
+        return json.loads((use_case or {}).get("change_details") or "{}")
+    except ValueError:
+        return {}
+
+
+def apply_pattern(project, use_case):
+    """Change details come from the approved pattern; a project's own old values fill only what it leaves empty."""
+    details = pattern_details(use_case)
+    for field in DETAIL_FIELDS:
+        if str(details.get(field) or "").strip():
+            project[field] = details[field]
+    assets = [a for a in details.get("tech_assets") or [] if any(str(v).strip() for v in a.values())]
+    if assets:
+        project["tech_assets"] = assets
+    return project
+
+
 class UseCaseUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     description: str = Field("", max_length=5000)
@@ -130,6 +166,7 @@ class UseCaseUpdate(BaseModel):
     status: str = Field(pattern="^(approved|proposed|draft)$")
     rule_sets: list[str] = []
     reaches_onprem: bool = False
+    change_details: ChangeDetails | None = None
 
 
 class RuleIn(BaseModel):
@@ -205,7 +242,7 @@ def load_project(db, project_id):
     project["cloud_accounts"] = [dict(r) for r in db.execute(
         "SELECT env, cloud, account_id, account_name, region, network_id, source FROM cloud_accounts WHERE project_id = ?",
         (project_id,))]
-    return project
+    return apply_pattern(project, use_case_row(db, project.get("use_case")))
 
 
 def project_changes(db, project_id):
@@ -329,7 +366,8 @@ def get_catalog():
     store.ensure()
     with store.connection() as db:
         use_cases = [dict(r) | {"rule_sets": json.loads(r["rule_sets"]), "reaches_onprem": bool(r["reaches_onprem"]),
-                                "steps": json.loads(r["steps"]), "excel_map": json.loads(r["excel_map"])}
+                                "steps": json.loads(r["steps"]), "excel_map": json.loads(r["excel_map"]),
+                                "change_details": pattern_details(dict(r))}
                      for r in db.execute("SELECT * FROM use_cases ORDER BY position")]
     return {
         "envs": [{"id": e, "label": catalog.ENV_LABELS[e]} for e in catalog.ENVS],
@@ -580,6 +618,12 @@ def update_use_case(code: str, value: UseCaseUpdate):
         db.execute("UPDATE use_cases SET name=?, description=?, also_involves=?, status=?, rule_sets=?, reaches_onprem=? "
                    "WHERE code=?", (value.name, value.description, value.also_involves, value.status,
                                     json.dumps(value.rule_sets), int(value.reaches_onprem), code))
+        if value.change_details is not None:
+            details = value.change_details.model_dump()
+            details = {k: (v.strip() if isinstance(v, str) else v) for k, v in details.items()}
+            details["tech_assets"] = [{k: str(v).strip() for k, v in a.items()} for a in details["tech_assets"]
+                                      if any(str(v).strip() for v in a.values())]
+            db.execute("UPDATE use_cases SET change_details = ? WHERE code = ?", (json.dumps(details), code))
     return {"ok": True}
 
 

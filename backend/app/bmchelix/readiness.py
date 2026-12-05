@@ -27,7 +27,7 @@ def project_checks(project, settings, use_case):
     product = ("program_name", "product_name", "product_type", "product_id", "product_uuid")
     missing = [f.replace("_", " ") for f in product if not str(project.get(f, "")).strip()]
     out.append(check("P-01", "Program and product details complete", not missing,
-                     "Missing: " + ", ".join(missing) if missing else ""))
+                     "Missing: " + ", ".join(missing) + " (set on the approved pattern)" if missing else ""))
     uuid = str(project.get("product_uuid", "")).strip()
     out.append(check("P-02", "Product UUID is a UUID", not uuid or bool(UUID.match(uuid)),
                      "" if not uuid or UUID.match(uuid) else f"'{uuid}' is not in UUID form", "warn"))
@@ -36,7 +36,7 @@ def project_checks(project, settings, use_case):
                   if not all(str(a.get(k, "")).strip() for k in ("asset_id", "name", "owner", "uuid", "tat"))]
     out.append(check("P-03", "Tech assets listed with ID, name, owner, UUID and TAT",
                      bool(assets) and not incomplete,
-                     "No tech assets" if not assets else ("Incomplete rows: " + ", ".join(incomplete) if incomplete else "")))
+                     "No tech assets (set on the approved pattern)" if not assets else ("Incomplete rows: " + ", ".join(incomplete) if incomplete else "")))
     limit = int(settings.get("summary_words", 80))
     n = words(project.get("summary"))
     out.append(check("P-04", f"Summary written, at most {limit} words", 0 < n <= limit,

@@ -177,6 +177,7 @@ COLUMNS = (
     ("use_cases", "steps", "TEXT NOT NULL DEFAULT '[]'"),
     ("use_cases", "excel_template", "TEXT NOT NULL DEFAULT ''"),
     ("use_cases", "excel_map", "TEXT NOT NULL DEFAULT '{}'"),
+    ("use_cases", "change_details", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "plan", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "onprem_services", "TEXT NOT NULL DEFAULT '[]'"),
 )
