@@ -341,3 +341,7 @@ details.card > summary{cursor:pointer}
 .sync-numbers span{font-size:13px;color:var(--muted)}
 .sync-numbers strong{font-size:24px;font-weight:700}
 .sync-numbers small{font-size:14px;color:var(--muted);font-weight:500}
+
+/* The rail stays in view while the page scrolls, so the theme switch at its foot is always reachable. */
+@media (min-width:901px){.shell{flex-wrap:nowrap}.rail{position:sticky;top:0;height:100vh;overflow-y:auto;flex:0 0 240px}}
+.rail-foot #theme-toggle{display:inline-flex;align-items:center;gap:6px}

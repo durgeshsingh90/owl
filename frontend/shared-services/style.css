@@ -263,3 +263,7 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 .env-block-body{padding:16px 18px;display:flex;flex-direction:column;gap:16px}
 .env-sub{border-top:1px dashed var(--line);padding-top:14px;display:flex;flex-direction:column;gap:10px}
 .env-sub h3{margin:0;font-size:15px}
+
+/* The rail stays in view while the page scrolls, so the theme switch at its foot is always reachable. */
+@media (min-width:901px){.shell{flex-wrap:nowrap}.rail{position:sticky;top:0;height:100vh;overflow-y:auto;flex:0 0 240px}}
+.rail-foot #theme-toggle{display:inline-flex;align-items:center;gap:6px}

@@ -123,28 +123,19 @@ class ChangePilotTest(unittest.TestCase):
         self.assertNotEqual(r.json()["envs"]["prod"]["state"], "waiting")
 
     def test_change_details_come_from_the_pattern(self):
-        empty = {k: "" for k in ("program_name", "product_name", "product_type", "product_id", "product_uuid",
-                                 "reference", "change_owner", "justification")}
-        p = self.create(**empty, tech_assets=[])
-        check = next(c for c in p["envs"]["dev"]["checks"] if c["id"] == "P-01")
-        self.assertEqual(check["status"], "fail")
-        self.assertIn("approved pattern", check["detail"])
+        p = self.create(reference="", change_owner="", justification="")
         uc = next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"] if u["code"] == "UC-7")
-        details = {"program_name": "Payments", "product_name": "Payments API", "product_type": "Service",
-                   "product_id": "PRD-9", "product_uuid": UUID, "change_owner": "Pattern Owner",
-                   "tech_assets": [{"asset_id": "A9", "name": "Gateway", "owner": "Team", "uuid": UUID, "tat": "TAT-9"},
-                                   {"asset_id": "", "name": "", "owner": "", "uuid": "", "tat": ""}]}
+        details = {"reference": "JIRA-77", "change_owner": "Pattern Owner", "justification": "Approved pattern work"}
         r = self.client.put(f"{API}/use-cases/UC-7", json={"name": uc["name"], "description": uc["description"],
             "also_involves": uc["also_involves"], "status": uc["status"], "rule_sets": uc["rule_sets"],
             "reaches_onprem": uc["reaches_onprem"], "change_details": details})
         self.assertEqual(r.status_code, 200, r.text)
-        got = self.client.get(f"{API}/projects/{p['project']['id']}").json()
-        self.assertEqual(got["project"]["product_id"], "PRD-9")
-        self.assertEqual(got["project"]["change_owner"], "Pattern Owner")
-        self.assertEqual([a["asset_id"] for a in got["project"]["tech_assets"]], ["A9"])
-        passed = {c["id"]: c["status"] for c in got["envs"]["dev"]["checks"]}
-        self.assertEqual(passed["P-01"], "pass")
-        self.assertEqual(passed["P-03"], "pass")
+        self.assertEqual(next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"]
+                              if u["code"] == "UC-7")["change_details"], details)
+        got = self.client.get(f"{API}/projects/{p['project']['id']}").json()["project"]
+        self.assertEqual((got["reference"], got["change_owner"], got["justification"]),
+                         ("JIRA-77", "Pattern Owner", "Approved pattern work"))
+        self.assertEqual(got["product_id"], "PRD-1")  # program and product stay on the project
 
     def test_missing_details_block(self):
         data = self.create(summary="", tech_assets=[], product_uuid="not-a-uuid")

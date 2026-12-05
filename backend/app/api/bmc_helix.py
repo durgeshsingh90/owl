@@ -124,20 +124,13 @@ class ChangeUpdate(BaseModel):
 
 
 class ChangeDetails(BaseModel):
-    """What every change for an approved pattern carries: program, product, tech assets, owner."""
-    program_name: str = Field("", max_length=300)
-    product_name: str = Field("", max_length=300)
-    product_type: str = Field("", max_length=100)
-    product_id: str = Field("", max_length=100)
-    product_uuid: str = Field("", max_length=100)
+    """What every change for an approved pattern carries: reference, owner, justification."""
     reference: str = Field("", max_length=200)
     change_owner: str = Field("", max_length=200)
     justification: str = Field("", max_length=5000)
-    tech_assets: list[TechAsset] = Field(default_factory=list, max_length=50)
 
 
-DETAIL_FIELDS = ("program_name", "product_name", "product_type", "product_id", "product_uuid",
-                 "reference", "change_owner", "justification")
+DETAIL_FIELDS = ("reference", "change_owner", "justification")
 
 
 def pattern_details(use_case):
@@ -148,14 +141,12 @@ def pattern_details(use_case):
 
 
 def apply_pattern(project, use_case):
-    """Change details come from the approved pattern; a project's own old values fill only what it leaves empty."""
+    """Reference, owner and justification come from the approved pattern; a project's own older values fill
+    only what the pattern leaves empty."""
     details = pattern_details(use_case)
     for field in DETAIL_FIELDS:
         if str(details.get(field) or "").strip():
             project[field] = details[field]
-    assets = [a for a in details.get("tech_assets") or [] if any(str(v).strip() for v in a.values())]
-    if assets:
-        project["tech_assets"] = assets
     return project
 
 
@@ -620,9 +611,7 @@ def update_use_case(code: str, value: UseCaseUpdate):
                                     json.dumps(value.rule_sets), int(value.reaches_onprem), code))
         if value.change_details is not None:
             details = value.change_details.model_dump()
-            details = {k: (v.strip() if isinstance(v, str) else v) for k, v in details.items()}
-            details["tech_assets"] = [{k: str(v).strip() for k, v in a.items()} for a in details["tech_assets"]
-                                      if any(str(v).strip() for v in a.values())]
+            details = {k: v.strip() for k, v in details.items()}
             db.execute("UPDATE use_cases SET change_details = ? WHERE code = ?", (json.dumps(details), code))
     return {"ok": True}
 

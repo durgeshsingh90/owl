@@ -184,16 +184,23 @@
     // Boxes that must be filled: red once left empty, or for all of them after Create is pressed.
     let checkedAll = false;
     const touched = new Set();
-    const REQUIRED = {name: "Project name", use_case: "Approved pattern", summary: "Summary", description: "Description",
+    const ASSETS = "Tech assets (every column)";
+    const REQUIRED = {program_name: "Program name", product_name: "Product name", product_type: "Product type",
+      product_id: "Product ID", product_uuid: "Product UUID", use_case: "Approved pattern", summary: "Summary", description: "Description",
       envs: "Environments involved", clouds: "Clouds involved"};
     function missing() {
-      return Object.keys(REQUIRED).filter(k => Array.isArray(state[k]) ? !state[k].length : !String(state[k] || "").trim());
+      const gaps = Object.keys(REQUIRED).filter(k => Array.isArray(state[k]) ? !state[k].length : !String(state[k] || "").trim());
+      if (!state.tech_assets.length || state.tech_assets.some(a => ["asset_id", "name", "owner", "uuid", "tat"].some(k => !String(a[k] || "").trim())))
+        gaps.push("tech_assets");
+      return gaps;
     }
     function markMissing() {
       const form = $("#project-form"), gaps = new Set(missing());
       const show = k => gaps.has(k) && (checkedAll || touched.has(k));
-      form.querySelectorAll("input[name=name], select[name=use_case], textarea[name=summary], textarea[name=description]")
-        .forEach(el => el.classList.toggle("invalid", show(el.name)));
+      form.querySelectorAll("input[name], select[name=use_case], textarea[name=summary], textarea[name=description]")
+        .forEach(el => { if (el.name in REQUIRED) el.classList.toggle("invalid", show(el.name)); });
+      form.querySelectorAll("[data-asset]").forEach(el => el.classList.toggle("invalid",
+        (checkedAll || touched.has("tech_assets")) && !String(state.tech_assets[+el.dataset.asset][el.dataset.key] || "").trim()));
       ["envs", "clouds"].forEach(k => {
         const box = form.querySelector(`[data-scope="${k}"]`);
         if (box) box.closest("fieldset").classList.toggle("invalid", show(k));
@@ -201,11 +208,15 @@
       return [...gaps];
     }
 
+    function projectName() {
+      return [state.product_name.trim() || state.program_name.trim(), state.use_case].filter(Boolean).join(" · ") || state.name || "Untitled project";
+    }
+
     function patternNote() {
       const uc = cat.use_cases.find(u => u.code === state.use_case);
-      if (!uc) return '<small class="muted">Program, product, tech assets, change owner, reference and justification come from the approved pattern.</small>';
-      const d = uc.change_details || {}, assets = d.tech_assets || [];
-      const parts = [d.program_name, d.product_name, d.change_owner && "Owner " + d.change_owner, assets.length && `${assets.length} tech asset${assets.length === 1 ? "" : "s"}`].filter(Boolean);
+      if (!uc) return '<small class="muted">Reference, change owner and business justification come from the approved pattern.</small>';
+      const d = uc.change_details || {};
+      const parts = [d.reference && "Reference " + d.reference, d.change_owner && "Owner " + d.change_owner, d.justification && "justification set"].filter(Boolean);
       return parts.length
         ? `<small class="muted">Change details from ${esc(uc.code)}: ${esc(parts.join(" · "))}. <a href="#/patterns?tab=${esc(uc.platform)}#uc-${esc(uc.code)}">Edit on the pattern</a></small>`
         : `<small class="error-text">${esc(uc.code)} has no change details yet. <a href="#/patterns?tab=${esc(uc.platform)}#uc-${esc(uc.code)}">Add them on the pattern</a>.</small>`;
@@ -228,8 +239,25 @@
         ${restored ? `<div class="notice" id="draft-note">Restored what you had filled in before the page was reloaded (${esc(new Date(restored).toLocaleString(undefined, {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}). Nothing is saved to the project until you press ${projectId ? "Save changes" : "Create project"}. <button type="button" class="link-button" id="discard-draft">Discard and start again</button></div>` : ""}
         <div id="form-error"></div>
         <form id="project-form" class="form" novalidate>
-          <section class="card"><h2>Project</h2><div class="form-grid">
-            <label class="field">Project name<input type="text" name="name" value="${esc(state.name)}" required></label>
+
+          <section class="card"><h2>Program &amp; product</h2><div class="form-grid">
+            <label class="field">Program name<input type="text" name="program_name" value="${esc(state.program_name)}"></label>
+            <label class="field">Product name<input type="text" name="product_name" value="${esc(state.product_name)}"></label>
+            <label class="field">Product type<input type="text" name="product_type" list="product-types" value="${esc(state.product_type)}">
+              <datalist id="product-types">${cat.product_types.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
+            <label class="field">Product ID<input type="text" name="product_id" value="${esc(state.product_id)}"></label>
+            <label class="field wide">Product UUID<input type="text" name="product_uuid" class="mono" value="${esc(state.product_uuid)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+          </div></section>
+
+          <section class="card"><div class="card-head"><div><h2>Tech assets</h2><p>Every tech asset the change touches, each with its owner, UUID and TAT.</p></div>
+            <button type="button" class="button small" id="add-asset">Add tech asset</button></div>
+            <div class="table-box"><table><thead><tr><th>Asset ID</th><th>Name</th><th>Owner</th><th>UUID</th><th>TAT</th><th><span class="sr">Remove</span></th></tr></thead>
+            <tbody>${state.tech_assets.map((a, i) => `<tr class="asset-row">
+              ${["asset_id", "name", "owner", "uuid", "tat"].map(k => `<td><input type="text" data-asset="${i}" data-key="${k}" value="${esc(a[k])}" aria-label="Tech asset ${i + 1} ${k.replace("_", " ")}"${k === "uuid" || k === "tat" ? ' class="mono"' : ""}></td>`).join("")}
+              <td><button type="button" class="link-button" data-remove-asset="${i}" aria-label="Remove tech asset ${i + 1}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+          </section>
+
+          <section class="card"><h2>Approved pattern &amp; change text</h2><div class="form-grid">
             <label class="field">Approved pattern (use case)<select name="use_case" required><option value="">Choose a use case</option>${useCaseOptions()}</select></label>
             <div class="field wide">${patternNote()}</div>
             <label class="field wide"><span style="display:flex;justify-content:space-between;gap:12px"><span>Summary</span><span id="counter" class="counter${n > limit ? " over" : ""}">${n} / ${limit} words</span></span>
@@ -293,6 +321,10 @@
         el.addEventListener("blur", () => { if (el.name in REQUIRED) { touched.add(el.name); markMissing(); } });
         el.addEventListener("input", () => { if (el.name in REQUIRED) markMissing(); });
       });
+      form.querySelectorAll("[data-asset]").forEach(el => {
+        el.addEventListener("blur", () => { touched.add("tech_assets"); markMissing(); });
+        el.addEventListener("input", () => { state.tech_assets[+el.dataset.asset][el.dataset.key] = el.value; markMissing(); });
+      });
       form.querySelectorAll("[data-scope]").forEach(el => el.addEventListener("change", () => {
         const list = state[el.dataset.scope];
         if (el.checked && !list.includes(el.value)) list.push(el.value);
@@ -340,13 +372,16 @@
           render();
         } else if (row.cloud === "aws" && el.dataset.key === "region") { row.network_id = ""; render(); }
       }));
+      form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
+      $("#add-asset").addEventListener("click", () => { state.tech_assets.push({asset_id: "", name: "", owner: "", uuid: "", tat: ""}); render(); });
       markMissing();
       form.addEventListener("submit", async event => {
         event.preventDefault();
         checkedAll = true;
+        state.name = projectName();
         const gaps = markMissing();
         if (gaps.length) {
-          showError($("#form-error"), new Error("Fill in the boxes marked in red: " + gaps.map(k => REQUIRED[k]).join(", ") + "."));
+          showError($("#form-error"), new Error("Fill in the boxes marked in red: " + gaps.map(k => REQUIRED[k] || ASSETS).join(", ") + "."));
           const first = form.querySelector(".invalid");
           if (first) { first.scrollIntoView({block: "center"}); if (first.focus) first.focus({preventScroll: true}); }
           return;
@@ -441,7 +476,7 @@
     const zones = p.zones.map(z => z.zone).join(", ");
     const waiting = data.envs[env].state === "waiting";
     box.innerHTML = `${waiting ? `<div class="hint" style="margin-bottom:14px"><strong>The ${ENV_LABEL[env]} account is not created yet.</strong>
-        Carry on with the earlier environments. Once the account exists, add it in AWS Inventory and sync it, then choose it here.
+        The other environments are not held up by it. Once the account exists, add it in AWS Inventory and sync it, then choose it here.
         <div class="actions" style="margin-top:8px"><a class="button small" href="../aws-inventory/#/" target="_blank" rel="noopener">Add account in AWS Inventory</a>
         <a class="button small primary" href="#/project/${p.id}/edit">Choose the ${ENV_LABEL[env]} account</a></div></div>` : ""}
     <div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(300px,2fr)">
@@ -736,18 +771,12 @@
     const tab = ["aws", "azure", "onprem"].includes(params.get("tab")) ? params.get("tab") : "aws";
     const setNames = Object.fromEntries(sets.rule_sets.map(s => [s.id, s.name]));
     const statusKind = {approved: "ok", proposed: "warn", draft: "plain"};
-    const DETAIL = [["program_name", "Program name"], ["product_name", "Product name"], ["product_type", "Product type"],
-      ["product_id", "Product ID"], ["product_uuid", "Product UUID"], ["reference", "Reference (Jira / request ID)"],
-      ["change_owner", "Change owner / implementer"]];
+    const DETAIL = [["reference", "Reference (Jira / request ID)"], ["change_owner", "Change owner / implementer"]];
     function changeDetailsFields(u) {
       const d = u.change_details || {};
-      const assets = (d.tech_assets || []).map(a => [a.asset_id, a.name, a.owner, a.uuid, a.tat].join(" | ")).join("\n");
       return `<fieldset class="change-details"><legend>Change details <small style="font-weight:400" class="muted">every project on ${esc(u.code)} uses these</small></legend>
-        <div class="form-grid">${DETAIL.map(([k, label]) => `<label class="field${k === "product_uuid" ? " wide" : ""}">${label}<input type="text" name="cd_${k}"${k === "product_uuid" ? ' class="mono"' : ""} value="${esc(d[k] || "")}"${k === "product_type" ? ' list="pattern-product-types"' : ""}></label>`).join("")}
-          <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label>
-          <label class="field wide">Tech assets<textarea name="cd_tech_assets" rows="3" class="mono" placeholder="Asset ID | Name | Owner | UUID | TAT, one per line">${esc(assets)}</textarea>
-            <small>One per line: <code>Asset ID | Name | Owner | UUID | TAT</code>.</small></label></div>
-        <datalist id="pattern-product-types">${cat.product_types.map(t => `<option value="${esc(t)}">`).join("")}</datalist></fieldset>`;
+        <div class="form-grid">${DETAIL.map(([k, label]) => `<label class="field">${label}<input type="text" name="cd_${k}" value="${esc(d[k] || "")}"></label>`).join("")}
+          <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label></div></fieldset>`;
     }
 
     const cards = tab === "onprem"
@@ -814,9 +843,7 @@
       const body = {name: fd.get("name"), description: fd.get("description"), also_involves: fd.get("also_involves"), status: fd.get("status"),
         rule_sets: fd.getAll("rule_sets"), reaches_onprem: fd.get("reaches_onprem") === "on",
         change_details: Object.fromEntries([...DETAIL.map(([k]) => k), "justification"].map(k => [k, String(fd.get("cd_" + k) || "")]))};
-      body.change_details.tech_assets = String(fd.get("cd_tech_assets") || "").split("\n").map(l => l.trim()).filter(Boolean).map(l => {
-        const [asset_id = "", name = "", owner = "", uuid = "", tat = ""] = l.split("|").map(x => x.trim());
-        return {asset_id, name, owner, uuid, tat}; });
+
       try { await call(`/use-cases/${encodeURIComponent(form.dataset.code)}`, "PUT", body); route(); }
       catch (error) { showError(form.querySelector(".form-message"), error); }
     }));
