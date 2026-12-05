@@ -175,13 +175,18 @@ details.set .body{border-top:1px solid var(--line-soft);padding:6px 12px 14px}
 pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:14px;max-height:520px;overflow:auto;font:12.5px/1.5 var(--mono)}
 
 /* Rail: every shared service, grouped by site. */
-.rail-services{display:flex;flex-direction:column;gap:1px;overflow-y:auto;max-height:52vh}
-.rail-sub{margin:8px 12px 2px;font-size:11.5px;color:var(--rail-muted)}
-.rail-services a{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 12px;border-radius:8px;color:var(--rail-text);text-decoration:none;font-size:13.5px;white-space:nowrap}
-.rail-services a .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.rail-services a small{color:var(--rail-muted);font-size:11.5px;flex:none}
-.rail-services a:hover{background:#ffffff12}
-.rail-services a[aria-current="page"]{background:var(--rail-active);color:#fff;font-weight:600}
+.rail-services{display:flex;flex-direction:column;gap:14px;overflow-y:auto;max-height:62vh;padding:2px 0 4px;scrollbar-width:thin}
+.rail-site{display:flex;flex-direction:column;gap:2px}
+.rail-sub{display:flex;justify-content:space-between;align-items:center;margin:0 12px 4px;font-size:12px;font-weight:600;color:var(--rail-text);opacity:.85}
+.rail-sub .count{min-width:20px;padding:1px 7px;border-radius:999px;background:#ffffff14;color:var(--rail-muted);font-size:11px;font-weight:600;text-align:center}
+.rail-services a{display:flex;flex-direction:column;gap:4px;padding:8px 12px 9px;border-radius:8px;border-left:3px solid transparent;color:var(--rail-text);text-decoration:none}
+.rail-services a:hover{background:#ffffff0f}
+.rail-services a[aria-current="page"]{background:var(--rail-active);border-left-color:#87b6f1;color:#fff}
+.svc-name{font-size:13.5px;font-weight:500;line-height:1.3}
+.rail-services a[aria-current="page"] .svc-name{font-weight:600}
+.svc-meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.svc-code{font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#bcd6f7;background:#87b6f11f;padding:1px 6px;border-radius:4px}
+.svc-zone{font-size:10.5px;color:var(--rail-muted);border:1px solid #3a4d66;padding:0 5px;border-radius:4px;line-height:15px}
 
 /* Copy buttons. */
 .copy{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:3px 5px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle;line-height:1}

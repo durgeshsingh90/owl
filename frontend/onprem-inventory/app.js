@@ -262,9 +262,17 @@
     $("#rail-status").textContent = `${services.length} service${services.length === 1 ? "" : "s"}`;
     const groups = {};
     services.forEach(s => (groups[s.location ? s.location.split(" › ")[0] : "Location not set"] ||= []).push(s));
+    // "API Gateway (APIGW)" reads as "API Gateway" with APIGW as its code.
+    const parts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
     $("#rail-services").innerHTML = Object.entries(groups).sort(([a], [b]) => (a === "Location not set") - (b === "Location not set") || a.localeCompare(b))
-      .map(([site, list]) => `<p class="rail-sub">${esc(site)}</p>${list.sort((a, b) => a.name.localeCompare(b.name)).map(s =>
-        `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}"><span class="nm">${esc(s.name)}</span><small>${esc(s.location ? s.location.split(" › ")[1].replace(/ \/ /g, "/") : "")}</small></a>`).join("")}`).join("");
+      .map(([site, list]) => `<div class="rail-site"><p class="rail-sub"><span>${esc(site)}</span><span class="count">${list.length}</span></p>
+        ${list.sort((a, b) => a.name.localeCompare(b.name)).map(s => {
+          const [title, code] = parts(s.name);
+          const zones = s.location ? s.location.split(" › ")[1].split(" / ") : [];
+          return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
+            <span class="svc-name">${esc(title)}</span>
+            <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span></a>`;
+        }).join("")}</div>`).join("");
     markRail();
   }).catch(() => {});
   window.addEventListener("hashchange", () => { route(); railStatus(); window.scrollTo(0, 0); });
