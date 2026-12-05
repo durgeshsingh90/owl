@@ -51,3 +51,6 @@ on-prem and AWS shared services the same way: versioned JSON uploads, diffs, his
 - **Rail**: On-prem / AWS / Location not set fold open and shut (remembered in the browser), each with its sites or
   accounts inside. Its search box finds services by any value (name, id, location, PDF name, any JSON value) and shows
   what matched: `GET /search?q=`.
+- An AWS service can live in **several accounts** (mc-secureaccess-nonp and mc-secureaccess-prod): one row per account,
+  each with its region (`places` in the API; `account`/`region` stay the first one). The rail lists it under each account.
+- Copy buttons show a tick and "Copied" for a second.

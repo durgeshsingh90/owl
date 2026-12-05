@@ -133,6 +133,7 @@ class Location(BaseModel):
     zone: str = Field("", max_length=40)
     account: str = Field("", max_length=12)
     region: str = Field("", max_length=30)
+    places: list[dict] | None = Field(None, max_length=50)  # AWS: [{account, region}], one per account
 
 
 def aws_accounts():
@@ -162,7 +163,7 @@ def locations():
 @router.put("/services/{slug}/location")
 def put_location(slug: str, value: Location):
     try:
-        if not store.set_location(slug, value.site, value.zone, value.platform, value.account.strip(), value.region.strip()):
+        if not store.set_location(slug, value.site, value.zone, value.platform, value.account.strip(), value.region.strip(), value.places):
             raise HTTPException(404, "Service not found.")
     except ValueError as error:
         raise HTTPException(400, str(error))

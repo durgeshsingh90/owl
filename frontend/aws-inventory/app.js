@@ -424,9 +424,9 @@
     });
     const copy = $("#best-copy");
     if (copy) copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = "Copied"; }
+      try { await navigator.clipboard.writeText(copy.dataset.copy); copy.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg> Copied`; }
       catch { copy.textContent = "Copy failed"; }
-      setTimeout(() => { copy.textContent = copy.dataset.label; }, 1500);
+      setTimeout(() => { copy.textContent = copy.dataset.label; }, 1000);
     });
   }
 

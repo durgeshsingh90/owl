@@ -131,7 +131,7 @@ def connection():
         with conn:
             conn.executescript(SCHEMA)
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(services)")}
-            for column in ("site", "zone", "account", "region"):
+            for column in ("site", "zone", "account", "region", "places"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE services ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             if "platform" not in columns:
@@ -181,22 +181,36 @@ def aws_names():
         return {}
 
 
+def places_of(row):
+    """An AWS service's accounts, each with its region: one service can live in several accounts
+    (mc-secureaccess-nonp and mc-secureaccess-prod). Rows saved before this had one account and region."""
+    try:
+        places = json.loads(row["places"]) if "places" in row.keys() and row["places"] else []
+    except ValueError:
+        places = []
+    if not places and (row["account"] or row["region"]):
+        places = [{"account": row["account"], "region": row["region"]}]
+    return places
+
+
 def label_of(row, names=None):
     if (row["platform"] or "onprem") == "aws":
-        if not row["account"] and not row["region"]:
+        places = places_of(row)
+        if not places:
             return ""
-        name = (names or {}).get(row["account"])
-        who = f"{name} ({row['account']})" if name else row["account"] or "account not set"
-        return f"AWS › {who}" + (f" · {row['region']}" if row["region"] else "")
+        who = ", ".join((names or {}).get(p["account"]) or p["account"] or "account not set" for p in places)
+        regions = sorted({p["region"] for p in places if p["region"]})
+        return f"AWS › {who}" + (f" · {', '.join(regions)}" if regions else "")
     return location_label(row["site"], row["zone"])
 
 
 def placed(row, names=None):
     """The location fields of a service row, for the API."""
     platform = row["platform"] or "onprem"
+    places = [{**p, "name": (names or {}).get(p["account"], "")} for p in places_of(row)] if platform == "aws" else []
     return {"platform": platform, "platform_label": PLATFORMS.get(platform, platform), "site": row["site"], "zone": row["zone"],
             "zones": zone_list(row["zone"]) if platform == "onprem" else [], "account": row["account"], "region": row["region"],
-            "account_name": (names or {}).get(row["account"], ""), "location": label_of(row, names)}
+            "account_name": (names or {}).get(row["account"], ""), "places": places, "location": label_of(row, names)}
 
 
 def slugify(name):
@@ -270,9 +284,10 @@ def save(raw: bytes, filename, note="", slug=None, platform=""):
                 (site, zone), (account, region) = ("", ""), aws_details(data)
             else:
                 (site, zone), (account, region) = KNOWN_LOCATIONS.get(info["slug"], ("", "")), ("", "")
-            service_id = db.execute("INSERT INTO services (slug, name, platform, site, zone, account, region, created_at, updated_at) "
-                                    "VALUES (?,?,?,?,?,?,?,?,?)",
-                                    (info["slug"], info["name"], info["platform"], site, zone, account, region, stamp, stamp)).lastrowid
+            places = json.dumps([{"account": account, "region": region}]) if info["platform"] == "aws" and (account or region) else ""
+            service_id = db.execute("INSERT INTO services (slug, name, platform, site, zone, account, region, places, created_at, updated_at) "
+                                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                    (info["slug"], info["name"], info["platform"], site, zone, account, region, places, stamp, stamp)).lastrowid
         else:
             service_id = service["id"]
             db.execute("UPDATE services SET name = ?, updated_at = ? WHERE id = ?", (info["name"], stamp, service_id))
@@ -410,22 +425,31 @@ def copy_path(slug, version):
     return Path(row["copy_path"]), row["filename"]
 
 
-def set_location(slug, site, zone, platform="onprem", account="", region=""):
-    """On-prem: a site and its zones. AWS: an account number and a region."""
+def set_location(slug, site, zone, platform="onprem", account="", region="", places=None):
+    """On-prem: a site and its zones. AWS: one or more accounts, each with its region
+    (places = [{account, region}]; account and region alone mean one)."""
     if platform not in PLATFORMS:
         raise ValueError("Platform is onprem or aws.")
+    clean = []
     if platform == "aws":
-        if account and not AWS_ACCOUNT.match(account):
-            raise ValueError("An AWS account number is 12 digits.")
-        if region and not AWS_REGION.match(region):
-            raise ValueError("A region looks like us-east-1.")
+        for p in places if places is not None else ([{"account": account, "region": region}] if account or region else []):
+            a, r = str(p.get("account") or "").strip(), str(p.get("region") or "").strip()
+            if not a and not r:
+                continue
+            if a and not AWS_ACCOUNT.match(a):
+                raise ValueError(f"An AWS account number is 12 digits ({a}).")
+            if r and not AWS_REGION.match(r):
+                raise ValueError(f"A region looks like us-east-1 ({r}).")
+            if {"account": a, "region": r} not in clean:
+                clean.append({"account": a, "region": r})
         site = zone = ""
+        account, region = (clean[0]["account"], clean[0]["region"]) if clean else ("", "")
     else:
         check_location(site, zone)
         zone, account, region = (normal_zone(site, zone) if site else ""), "", ""
     with connection() as db:
-        return db.execute("UPDATE services SET platform = ?, site = ?, zone = ?, account = ?, region = ?, updated_at = ? WHERE slug = ?",
-                          (platform, site, zone, account, region, now(), slug)).rowcount > 0
+        return db.execute("UPDATE services SET platform = ?, site = ?, zone = ?, account = ?, region = ?, places = ?, updated_at = ? "
+                          "WHERE slug = ?", (platform, site, zone, account, region, json.dumps(clean) if clean else "", now(), slug)).rowcount > 0
 
 
 def delete_service(slug):

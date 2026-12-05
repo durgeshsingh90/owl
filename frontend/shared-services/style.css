@@ -193,7 +193,6 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 .copy:hover,.copy:focus-visible{color:var(--accent);border-color:var(--line-strong);background:var(--surface)}
 .copy.wide{padding:5px 9px;border-color:var(--line-strong);font-size:12px;font-weight:600;color:var(--text)}
 .copy.done{color:var(--ok);border-color:var(--ok)}
-.copy.done span::after{content:" ✓"}
 .copy.failed{color:var(--bad);border-color:var(--bad)}
 .chip .copy{margin-left:2px;padding:1px 3px}
 .val{display:inline-flex;align-items:center;flex-wrap:wrap}
@@ -247,3 +246,9 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 .doc-x:hover{color:var(--bad);background:var(--bad-bg)}
 .attach{cursor:pointer}
 .assign{display:inline-block;margin-top:2px;font-size:13px;font-weight:600;color:var(--accent)}
+.copy .copied{font-size:12px;font-weight:600;white-space:nowrap}
+.copy.done{color:var(--ok);border-color:var(--ok);background:var(--ok-bg)}
+.place-row{display:grid;grid-template-columns:minmax(200px,1fr) minmax(120px,auto) minmax(140px,200px) auto;gap:10px;align-items:end}
+.place-name{padding-bottom:10px;font-size:13px}
+.place-x{border:1px solid var(--line-strong);border-radius:9px;height:40px;width:40px}
+@media (max-width:800px){.place-row{grid-template-columns:1fr 1fr}}

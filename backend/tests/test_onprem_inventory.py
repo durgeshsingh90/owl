@@ -215,6 +215,15 @@ class OnpremInventoryTest(unittest.TestCase):
         self.client.post(f"{API}/upload-batch", json={"files": [{"filename": "ces.json", "text": json.dumps(vpce)}], "platform": "onprem"})
         self.assertEqual(self.client.get(f"{API}/services/ces").json()["platform"], "aws")
         self.assertIn("aws_accounts", self.client.get(f"{API}/locations").json())
+        # One service in several accounts: mc-secureaccess-nonp and mc-secureaccess-prod, say.
+        two = self.client.put(f"{API}/services/ces/location", json={"platform": "aws", "places": [
+            {"account": "111111111111", "region": "us-east-1"}, {"account": "222222222222", "region": "us-east-1"},
+            {"account": "111111111111", "region": "us-east-1"}, {"account": "", "region": ""}]}).json()
+        self.assertEqual([p["account"] for p in two["places"]], ["111111111111", "222222222222"])
+        self.assertEqual(two["location"], "AWS › 111111111111, 222222222222 · us-east-1")
+        self.assertEqual(self.client.put(f"{API}/services/ces/location", json={"platform": "aws", "places": [{"account": "1"}]}).status_code, 400)
+        listed = next(s for s in self.client.get(f"{API}/services").json()["services"] if s["slug"] == "ces")
+        self.assertEqual(len(listed["places"]), 2)
 
     def test_pdf_documents(self):
         gw = {"application": "Example Gateway (APIGW)", "source_file": "api-gateway-tad (5).pdf", "environments": {"prod": {"ip": "192.0.2.2"}}}

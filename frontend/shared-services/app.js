@@ -37,6 +37,7 @@
   // Copy buttons: any element with data-copy copies its text (one click, no selection needed).
   const ICON = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 10.5h-.3A1.2 1.2 0 0 1 2 9.3V3.2A1.2 1.2 0 0 1 3.2 2h6.1a1.2 1.2 0 0 1 1.2 1.2v.3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
   const copyable = v => v !== null && v !== "" && (typeof v === "string" || typeof v === "number");
+  const TICK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const copyBtn = (text, what = "value", wide = "") => `<button type="button" class="copy${wide ? " wide" : ""}" data-copy="${esc(text)}" title="Copy ${esc(what)}" aria-label="Copy ${esc(what)}">${ICON}${wide ? `<span>${esc(wide)}</span>` : ""}</button>`;
   const scalar = v => copyable(v) ? `<span class="val"><span class="mono">${esc(v)}</span>${copyBtn(v, String(v))}</span>` : `<span class="mono">${esc(v)}</span>`;
   // Every IPv4 address in a value (with or without a port), once each, in order.
@@ -53,9 +54,14 @@
     const btn = e.target.closest("button[data-copy]");
     if (!btn) return;
     e.preventDefault();
+    if (btn.dataset.busy) return;
     const ok = await copyText(btn.dataset.copy);
+    // A tick and "Copied" for a second, then the button as it was.
+    btn.dataset.busy = "1";
+    const before = btn.innerHTML;
     btn.classList.add(ok ? "done" : "failed");
-    setTimeout(() => btn.classList.remove("done", "failed"), 1200);
+    btn.innerHTML = ok ? `${TICK}<span class="copied">Copied</span>` : `<span class="copied">Copy failed</span>`;
+    setTimeout(() => { btn.innerHTML = before; btn.classList.remove("done", "failed"); delete btn.dataset.busy; }, 1000);
   });
 
   // Any JSON value as readable blocks: objects become boxes, plain lists become chips; every value can be copied.
@@ -219,17 +225,24 @@
     const pdfKey = n => String(n || "").toLowerCase().replace(/^.*[\\/]/, "").replace(/\.pdf$/, "").replace(/\s*\(\d+\)$/, "").replace(/[^a-z0-9]+/g, "");
     const sourceDoc = s.data.source_file ? s.documents.find(d => pdfKey(d.filename) === pdfKey(s.data.source_file)) : null;
     const size = b => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+    const acctName = id => (awsAccounts.find(a => a.account_id === id) || {}).profile || "";
+    const placeRow = p => `<div class="place-row">
+        <label class="field">Account<input type="text" data-place="account" list="aws-accounts" class="mono" value="${esc(p.account || "")}" placeholder="12-digit account number"></label>
+        <span class="place-name muted">${esc(p.name || acctName(p.account))}</span>
+        <label class="field">Region<input type="text" data-place="region" list="aws-regions" class="mono" value="${esc(p.region || "")}" placeholder="us-east-1"></label>
+        <button type="button" class="doc-x place-x" data-place-remove aria-label="Remove this account" title="Remove">×</button></div>`;
     const locationCard = `
-        <section class="card" id="loc-card"${openLoc ? "" : " hidden"}><div class="card-head"><h2>Platform and location</h2><button type="button" class="link-button" id="loc-close">Close</button></div><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the account and region it lives in.</p>
+        <section class="card" id="loc-card"${openLoc ? "" : " hidden"}><div class="card-head"><h2>Platform and location</h2><button type="button" class="link-button" id="loc-close">Close</button></div><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the accounts (one or more) and regions it lives in.</p>
           <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
             <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"], ["aws", "AWS"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
             <div id="loc-onprem"${s.platform === "aws" ? " hidden" : ""} style="display:flex;flex-direction:column;gap:14px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
               ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.platform !== "aws" && s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}</div>
-            <div id="loc-aws" class="form-row"${s.platform === "aws" ? "" : " hidden"}>
-              <label class="field">AWS account<input type="text" name="account" list="aws-accounts" class="mono" value="${esc(s.account || "")}" placeholder="12-digit account number">
-                <datalist id="aws-accounts">${awsAccounts.map(a => `<option value="${esc(a.account_id)}">${esc(a.profile || "")}</option>`).join("")}</datalist></label>
-              <label class="field">Region<input type="text" name="region" list="aws-regions" class="mono" value="${esc(s.region || "")}" placeholder="us-east-1">
-                <datalist id="aws-regions">${[...new Set(awsAccounts.flatMap(a => a.regions))].map(r => `<option value="${esc(r)}">`).join("")}</datalist></label>
+            <div id="loc-aws"${s.platform === "aws" ? "" : " hidden"} style="display:flex;flex-direction:column;gap:10px">
+              <p class="muted" style="margin:0">One row per account it lives in, e.g. mc-secureaccess-nonp and mc-secureaccess-prod. Pick an account AWS Inventory knows or type its number.</p>
+              <div id="place-rows" style="display:flex;flex-direction:column;gap:8px">${(s.places.length ? s.places : [{account: "", region: ""}]).map(placeRow).join("")}</div>
+              <div><button type="button" class="button small" id="add-place">Add another account</button></div>
+              <datalist id="aws-accounts">${awsAccounts.map(a => `<option value="${esc(a.account_id)}">${esc(a.profile || "")}</option>`).join("")}</datalist>
+              <datalist id="aws-regions">${[...new Set(["us-east-1", "us-east-2", "us-west-2", "eu-west-1", ...awsAccounts.flatMap(a => a.regions)])].map(r => `<option value="${esc(r)}">`).join("")}</datalist>
             </div>
             <div class="actions"><button class="button" type="submit">Save</button><span id="loc-msg"></span></div></form></section>
 `;
@@ -306,6 +319,17 @@
       catch (e) { showError($("#doc-msg"), e); }
     }));
     const loc = $("#loc");
+    const wirePlaces = () => loc.querySelectorAll(".place-row").forEach(row => {
+      row.querySelector("[data-place-remove]").onclick = () => { row.remove(); if (!loc.querySelector(".place-row")) addPlace(); };
+      row.querySelector("[data-place=account]").oninput = event => {
+        const a = awsAccounts.find(x => x.account_id === event.target.value.trim());
+        row.querySelector(".place-name").textContent = a ? a.profile : "";
+        const region = row.querySelector("[data-place=region]");
+        if (a && !region.value && a.regions.length === 1) region.value = a.regions[0];
+      };
+    });
+    const addPlace = () => { $("#place-rows").insertAdjacentHTML("beforeend", placeRow({account: "", region: ""})); wirePlaces(); };
+    if (loc) { wirePlaces(); $("#add-place").addEventListener("click", addPlace); }
     if (loc) loc.querySelectorAll("input[data-site]").forEach(el => el.addEventListener("change", () => {
       if (el.checked) loc.querySelectorAll("input[data-site]").forEach(o => { if (o.dataset.site !== el.dataset.site) o.checked = false; });
     }));
@@ -317,7 +341,9 @@
       e.preventDefault();
       let body;
       if (loc.platform.value === "aws") {
-        body = {platform: "aws", account: loc.account.value.trim(), region: loc.region.value.trim()};
+        body = {platform: "aws", places: [...loc.querySelectorAll(".place-row")].map(row => ({
+          account: row.querySelector("[data-place=account]").value.trim(), region: row.querySelector("[data-place=region]").value.trim()}))
+          .filter(p => p.account || p.region)};
       } else {
         const ticked = [...loc.querySelectorAll("input[data-site]:checked")];
         const sites = [...new Set(ticked.map(el => el.dataset.site))];
@@ -366,7 +392,7 @@
   const nameParts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
   const railItem = (s, extra = "") => {
     const [title, code] = nameParts(s.name);
-    const zones = !s.location ? [] : s.platform === "aws" ? [s.region].filter(Boolean) : s.location.split(" › ")[1].split(" / ");
+    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).map(p => p.region).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
     return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
       <span class="svc-name">${esc(title)}</span>
       <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span>${extra}</a>`;
@@ -375,7 +401,9 @@
   function drawRail() {
     const closed = folded();
     const platformOf = s => !s.location ? "none" : s.platform === "aws" ? "aws" : "onprem";
-    const placeOf = s => s.platform === "aws" ? (s.account_name || s.account || "Account not set") : s.location.split(" › ")[0];
+    // An AWS service sits under each account it lives in.
+    const placesOf = s => s.platform === "aws" ? (s.places.length ? s.places.map(p => p.name || p.account || "Account not set") : ["Account not set"])
+      : [s.location.split(" › ")[0]];
     const platforms = [["onprem", "On-prem"], ["aws", "AWS"], ["none", "Location not set"]];
     const folder = (key, summary, count, inner, cls) => `<details class="${cls}" data-fold="${esc(key)}"${closed.has(key) ? "" : " open"}>
       <summary><span class="chev" aria-hidden="true"></span><span class="grow">${esc(summary)}</span><span class="count">${count}</span></summary>${inner}</details>`;
@@ -383,9 +411,9 @@
       const list = railServices.filter(s => platformOf(s) === p).sort((a, b) => a.name.localeCompare(b.name));
       if (!list.length) return "";
       if (p === "none") return folder(p, label, list.length, list.map(s => railItem(s)).join(""), "rail-platform");
-      const places = [...new Set(list.map(placeOf))].sort();
+      const places = [...new Set(list.flatMap(placesOf))].sort();
       return folder(p, label, list.length, places.map(place => {
-        const here = list.filter(s => placeOf(s) === place);
+        const here = list.filter(s => placesOf(s).includes(place));
         return folder(`${p}:${place}`, place, here.length, here.map(s => railItem(s)).join(""), "rail-place");
       }).join(""), "rail-platform");
     }).join("");
