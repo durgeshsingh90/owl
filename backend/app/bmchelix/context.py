@@ -25,7 +25,7 @@ PLACEHOLDERS = {
     "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from Shared Services)",
     "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
     "tech_asset_ids": "Tech asset IDs", "tats": "TATs", "asset_owners": "Tech asset owners", "asset_uuids": "Tech asset UUIDs",
-    "shared_services": "Shared services", "change_class": "Planned change class", "window_start": "Window start (ISO)",
+    "shared_services": "Names of the shared services picked (from Shared Services)", "change_class": "Planned change class", "window_start": "Window start (ISO)",
     "window_end": "Window end (ISO)", "window_start_smartit": "Window start in the Smart IT date format",
     "window_end_smartit": "Window end in the Smart IT date format", "work_items": "This environment's work items, one per line",
     "excel_path": "Path of the generated Excel (attachment)", "excel_filename": "File name of the generated Excel",
@@ -54,10 +54,12 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         if live:
             aws["account_name"] = live["name"] or live["profile"] or aws.get("account_name", "")
     window = (plan.get("windows") or {}).get(env, {})
-    services = []
+    services, names = [], []
     from app.bmchelix import inventory as _inventory
 
+    known = {s["slug"]: s["name"] for s in _inventory.onprem_services()}
     for slug in project.get("onprem_services") or []:
+        names.append(known.get(slug, slug))
         found = _inventory.onprem_service_values(slug, env)
         if found:
             services.append(f"Shared service {slug}:\n" + "\n".join(
@@ -99,7 +101,8 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         "tats": ", ".join(a["tat"] for a in assets if a["tat"]),
         "asset_owners": ", ".join(sorted({a["owner"] for a in assets if a["owner"]})),
         "asset_uuids": ", ".join(a["uuid"] for a in assets if a["uuid"]),
-        "shared_services": ", ".join(project.get("shared_services", [])),
+        # The shared services picked from Shared Services, by name (the old fixed list is gone).
+        "shared_services": ", ".join(names),
         "change_class": window.get("change_class", ""), "window_start": window.get("start", ""),
         "window_end": window.get("end", ""), "window_start_smartit": smartit_date(window.get("start", ""), fmt),
         "window_end_smartit": smartit_date(window.get("end", ""), fmt), "work_items": "\n".join(items),

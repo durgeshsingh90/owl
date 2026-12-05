@@ -335,7 +335,6 @@ def get_catalog():
         "envs": [{"id": e, "label": catalog.ENV_LABELS[e]} for e in catalog.ENVS],
         "clouds": [{"id": c, "label": catalog.CLOUD_LABELS[c]} for c in catalog.CLOUDS],
         "zones": [{"site": k, "label": v["label"], "zones": v["zones"]} for k, v in catalog.ZONES.items()],
-        "shared_services": catalog.SHARED_SERVICES,
         "product_types": catalog.PRODUCT_TYPES,
         "use_cases": use_cases,
         "change_statuses": list(catalog.CHANGE_STATUSES),

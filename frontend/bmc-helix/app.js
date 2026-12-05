@@ -231,9 +231,6 @@
                   <div class="toggles">${x.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(x.site)}" value="${esc(z)}"${zoneOn(x.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div>
                 <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the on-prem shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
             </fieldset>
-            <fieldset><legend>Other services involved <small style="font-weight:400" class="muted">DNS, firewall, Transit Gateway…</small></legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
-              `<label class="toggle"><input type="checkbox" data-scope="shared_services" value="${esc(s)}"${state.shared_services.includes(s) ? " checked" : ""}>${esc(s)}</label>`).join("")}
-              <label class="toggle"><input type="text" id="other-service" placeholder="Other service, press Enter" aria-label="Other shared service" style="min-height:30px;border:0;padding:0;width:200px"></label></div></fieldset>
           </section>
 
           <section class="card"><div class="card-head"><div><h2>Cloud account details</h2><p>One row per environment and cloud. AWS accounts, regions and VPCs come from AWS Inventory.</p></div>
@@ -307,13 +304,6 @@
         state.zones = state.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
         if (el.checked) state.zones.push({site: el.dataset.zone, zone: el.value});
       }));
-      const other = $("#other-service");
-      other.addEventListener("keydown", event => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        const value = other.value.trim();
-        if (value && !state.shared_services.includes(value)) { state.shared_services.push(value); render(); }
-      });
       form.querySelectorAll("[data-acct]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", async () => {
         const row = state.cloud_accounts[+el.dataset.acct];
         row[el.dataset.key] = el.value;
@@ -431,8 +421,7 @@
         ${zones ? `<dt>On-prem</dt><dd>${esc(zones)}</dd>` : ""}
         ${(p.onprem_services || []).length ? `<dt>Shared services</dt><dd>${p.onprem_services.map(s => `<a href="../shared-services/#/service/${encodeURIComponent(s)}?env=${env}">${esc(s)}</a>`).join(", ")}</dd>` : ""}
         <dt>Window</dt><dd>${(p.plan.windows || {})[env] && p.plan.windows[env].start ? esc(when(p.plan.windows[env].start)) + " – " + esc(when(p.plan.windows[env].end)) : '<span class="muted">Not planned</span>'}</dd>
-        <dt>Tech assets</dt><dd>${p.tech_assets.length ? p.tech_assets.map(a => `${esc(a.name || a.asset_id)} <span class="mono muted">${esc(a.tat)}</span>`).join("<br>") : "—"}</dd>
-        <dt>Shared services</dt><dd>${esc(p.shared_services.join(", ") || "—")}</dd></dl>
+        <dt>Tech assets</dt><dd>${p.tech_assets.length ? p.tech_assets.map(a => `${esc(a.name || a.asset_id)} <span class="mono muted">${esc(a.tat)}</span>`).join("<br>") : "—"}</dd></dl>
         <div class="actions"><a class="button primary" href="#/project/${p.id}?env=${env}&tab=raise">Raise ${ENV_LABEL[env]} change</a></div></section>
     </div>`;
   }

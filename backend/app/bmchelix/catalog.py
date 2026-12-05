@@ -16,10 +16,6 @@ ZONES = {
     "us_central": {"label": "US Central", "zones": ["EZ1", "EZ2", "EZ3"]},
 }
 
-SHARED_SERVICES = [
-    "DNS", "Firewall", "Transit Gateway", "Direct Connect / ExpressRoute", "Load balancer",
-    "Certificates / PKI", "Key management", "Logging / SIEM",
-]
 
 # Product types are not known yet; the form accepts free text until the owner supplies a list.
 PRODUCT_TYPES: list[str] = []
