@@ -1,0 +1,898 @@
+"use strict";
+// Change Pilot: prepare Smart IT change records for approved patterns, Dev → Stage → MTF → Prod,
+// and track every change number raised. Data comes from /api/change-pilot (its own database,
+// plus the AWS Inventory database for account details). Pages are hash routes:
+// #/ projects, #/new, #/project/<id>[?env=dev], #/project/<id>/edit,
+// #/changes?view=env|project&status=&q=, #/patterns?tab=aws|azure|onprem, #/connections.
+(() => {
+  const $ = selector => document.querySelector(selector);
+  const view = $("#view");
+  const API = "/api/change-pilot";
+
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const words = text => String(text || "").trim() ? String(text).trim().split(/\s+/).length : 0;
+  const ENV_LABEL = {dev: "Dev", stage: "Stage", mtf: "MTF", prod: "Prod"};
+  const ENV_TITLE = {dev: "Development", stage: "Staging", mtf: "MTF", prod: "Production"};
+  const ENVS = ["dev", "stage", "mtf", "prod"];
+  const STATUS = {pending_approval: ["Pending approval", "warn"], scheduled: ["Scheduled", ""], implemented: ["Implemented", "warn"],
+    closed: ["Closed", "ok"], cancelled: ["Cancelled", "plain"], failed: ["Failed", "bad"]};
+  const STATE = {done: ["Done", "ok"], raised: ["Raised", ""], ready: ["Ready", "ready"], blocked: ["Blocked", "warn"], out_of_scope: ["Not in scope", "plain"]};
+  const CHECK = {pass: ["Passed", "ok"], fail: ["Failed", "bad"], warn: ["Warning", "warn"]};
+  const RULE_TYPE = {required: "Required", format: "Format", check: "Check", prerequisite: "Prerequisite", process_step: "Process step"};
+  const CHECKED_AT = {discovery: "Discovery", excel: "Excel", before_raise: "Before raise", after_change: "After change"};
+
+  const chip = ([text, kind]) => `<span class="chip ${kind}">${esc(text)}</span>`;
+  const statusChip = s => chip(STATUS[s] || [s, "plain"]);
+  const envBadge = env => `<span class="env env-${env} env-badge">${esc(ENV_LABEL[env] || env)}</span>`;
+  const envMini = (env, text) => `<span class="env env-${env} env-mini">${esc(text)}</span>`;
+  const when = value => {
+    if (!value) return "—";
+    const date = new Date(value.length === 16 ? value + ":00" : value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
+  };
+  const day = value => {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+  };
+  const windowText = c => c.window_start ? `${when(c.window_start)}${c.window_end ? " – " + new Date(c.window_end.length === 16 ? c.window_end + ":00" : c.window_end).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"}) : ""}` : "Not scheduled";
+  const crqLink = c => c.url ? `<a class="mono" style="white-space:nowrap" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.crq)} ↗</a>` : `<span class="mono">${esc(c.crq)}</span>`;
+
+  async function call(path, method = "GET", body = undefined) {
+    const response = await fetch(API + path, {method, cache: "no-store",
+      headers: body === undefined ? {} : {"Content-Type": "application/json"},
+      body: body === undefined ? undefined : JSON.stringify(body)});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = data.detail;
+      let message = `${response.status} ${response.statusText}`;
+      if (typeof detail === "string") message = detail;
+      else if (Array.isArray(detail)) message = detail.map(d => `${(d.loc || []).slice(1).join(" › ")}: ${d.msg}`).join("\n");
+      else if (detail && detail.message) message = [detail.message, ...(detail.errors || [])].join("\n");
+      throw new Error(message);
+    }
+    return data;
+  }
+
+  let catalog = null;
+  async function getCatalog(fresh = false) {
+    if (!catalog || fresh) catalog = await call("/catalog");
+    return catalog;
+  }
+
+  function failed(error) {
+    view.innerHTML = `<div class="error" role="alert">Could not load this page: ${esc(error.message)}. Check that OWL's backend is running.</div>`;
+  }
+
+  function showError(box, error) {
+    box.innerHTML = `<div class="error" role="alert">${esc(error.message)}</div>`;
+    box.scrollIntoView({block: "nearest"});
+  }
+
+  // ------------------------------------------------------------------ projects
+
+  async function projectsPage() {
+    const [data, overview] = await Promise.all([call("/projects"), call("/overview")]);
+    const counts = overview.changes || {};
+    const open = (counts.pending_approval || 0) + (counts.scheduled || 0) + (counts.implemented || 0);
+    view.innerHTML = `
+      <div class="head"><div><h1>Projects</h1><p>Each project moves one approved pattern through Dev, Stage, MTF and Prod.</p></div>
+        <div class="actions"><a class="button primary" href="#/new">New project</a></div></div>
+      <div class="tiles">
+        <div class="tile"><span>Projects</span><strong>${overview.projects}</strong></div>
+        <div class="tile"><span>Changes open</span><strong>${open}</strong></div>
+        <div class="tile"><span>Scheduled next 7 days</span><strong>${overview.scheduled_next_7_days}</strong></div>
+        <div class="tile"><span>Changes closed</span><strong>${counts.closed || 0}</strong></div>
+      </div>
+      ${data.projects.length ? `<section class="card"><div class="table-box"><table>
+        <thead><tr><th>Project</th><th>Use case</th><th>Environments</th><th>Next step</th><th>Updated</th></tr></thead>
+        <tbody>${data.projects.map(p => `<tr class="row-link" data-href="#/project/${p.id}">
+          <td><a href="#/project/${p.id}"><strong>${esc(p.name)}</strong></a><br><small class="muted">${esc(p.code)}${p.owner ? " · " + esc(p.owner) : ""}</small></td>
+          <td>${p.use_case ? `<strong class="mono">${esc(p.use_case)}</strong><br><small class="muted">${esc(p.use_case_name)}</small>` : '<span class="muted">Not chosen</span>'}</td>
+          <td><div class="chips">${ENVS.map(e => p.envs[e] === "out_of_scope" ? "" :
+            `<span class="env env-${e}" title="${esc(ENV_LABEL[e])}: ${esc(STATE[p.envs[e]][0])}">${chip([`${ENV_LABEL[e]} · ${STATE[p.envs[e]][0]}`, STATE[p.envs[e]][1]])}</span>`).join("")}</div></td>
+          <td>${esc(p.next)}</td><td class="muted">${day(p.updated_at)}</td></tr>`).join("")}</tbody></table></div></section>`
+      : `<div class="empty"><strong>No projects yet.</strong><span>Create one to start preparing changes.</span><a class="button primary" href="#/new">New project</a></div>`}`;
+    view.querySelectorAll("tr.row-link").forEach(row => row.addEventListener("click", event => {
+      if (!event.target.closest("a")) location.hash = row.dataset.href;
+    }));
+  }
+
+  // ------------------------------------------------------------------ project form
+
+  const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "",
+    use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
+    envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
+    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], cloud_accounts: []});
+
+  let awsAccounts = null;
+  const networks = {};
+  async function loadAws() {
+    if (!awsAccounts) awsAccounts = await call("/inventory/aws/accounts").catch(() => ({ready: false, accounts: []}));
+    return awsAccounts;
+  }
+  async function loadNetworks(accountId) {
+    if (!accountId) return [];
+    if (!networks[accountId]) networks[accountId] = (await call(`/inventory/aws/accounts/${encodeURIComponent(accountId)}/networks`).catch(() => ({networks: []}))).networks;
+    return networks[accountId];
+  }
+
+  async function formPage(projectId) {
+    const [cat, aws] = await Promise.all([getCatalog(true), loadAws()]);
+    let project = blankProject();
+    if (projectId) project = (await call(`/projects/${projectId}`)).project;
+    const state = JSON.parse(JSON.stringify(project));
+    const limit = cat.settings.summary_words || 80;
+    await Promise.all(state.cloud_accounts.filter(a => a.cloud === "aws").map(a => loadNetworks(a.account_id)));
+
+    function accountRows() {
+      const rows = [];
+      for (const env of ENVS.filter(e => state.envs.includes(e)))
+        for (const cloud of state.clouds.filter(c => c === "aws" || c === "azure")) {
+          let row = state.cloud_accounts.find(a => a.env === env && a.cloud === cloud);
+          if (!row) { row = {env, cloud, account_id: "", account_name: "", region: "", network_id: "", source: cloud === "aws" ? "aws_inventory" : "manual"}; state.cloud_accounts.push(row); }
+          rows.push(row);
+        }
+      return rows;
+    }
+
+    function awsRow(row, i) {
+      const account = aws.accounts.find(a => a.account_id === row.account_id);
+      const regions = account ? account.regions : (row.region ? [row.region] : []);
+      const nets = (networks[row.account_id] || []).filter(n => !row.region || n.region === row.region);
+      return `<td><select data-acct="${i}" data-key="account_id" aria-label="${ENV_LABEL[row.env]} AWS account">
+          <option value="">${aws.ready ? "Choose an account" : "AWS Inventory not ready"}</option>
+          ${aws.accounts.map(a => `<option value="${esc(a.account_id)}"${a.account_id === row.account_id ? " selected" : ""}>${esc(a.name || a.profile)} · ${esc(a.account_id)}</option>`).join("")}
+          ${row.account_id && !account ? `<option value="${esc(row.account_id)}" selected>${esc(row.account_id)} (not in inventory)</option>` : ""}
+        </select></td>
+        <td><select data-acct="${i}" data-key="region" aria-label="${ENV_LABEL[row.env]} AWS region"><option value="">Region</option>
+          ${regions.map(r => `<option${r === row.region ? " selected" : ""}>${esc(r)}</option>`).join("")}</select></td>
+        <td><select data-acct="${i}" data-key="network_id" aria-label="${ENV_LABEL[row.env]} VPC"><option value="">VPC</option>
+          ${nets.map(n => `<option value="${esc(n.vpc_id)}"${n.vpc_id === row.network_id ? " selected" : ""}>${esc(n.name || n.vpc_id)} · ${esc(n.vpc_id)}</option>`).join("")}
+          ${row.network_id && !nets.some(n => n.vpc_id === row.network_id) ? `<option value="${esc(row.network_id)}" selected>${esc(row.network_id)}</option>` : ""}</select></td>
+        <td>${account ? `<span class="chip ok">AWS Inventory</span>` : `<span class="chip warn">Not in inventory</span>`}</td>`;
+    }
+
+    function azureRow(row, i) {
+      return `<td><input type="text" data-acct="${i}" data-key="account_id" value="${esc(row.account_id)}" placeholder="Subscription ID" aria-label="${ENV_LABEL[row.env]} Azure subscription"></td>
+        <td><input type="text" data-acct="${i}" data-key="region" value="${esc(row.region)}" placeholder="westeurope" aria-label="${ENV_LABEL[row.env]} Azure region"></td>
+        <td><input type="text" data-acct="${i}" data-key="network_id" value="${esc(row.network_id)}" placeholder="VNet" aria-label="${ENV_LABEL[row.env]} VNet"></td>
+        <td><span class="chip plain">Manual · Azure Inventory planned</span></td>`;
+    }
+
+    function useCaseOptions() {
+      const groups = [["aws", "AWS"], ["azure", "Azure"]];
+      return groups.map(([platform, label]) => `<optgroup label="${label}">${cat.use_cases.filter(u => u.platform === platform).map(u =>
+        `<option value="${esc(u.code)}"${u.code === state.use_case ? " selected" : ""}>${esc(u.code)} · ${esc(u.name)}${u.status !== "approved" ? ` (${esc(u.status)})` : ""}</option>`).join("")}</optgroup>`).join("");
+    }
+
+    function render() {
+      const rows = accountRows();
+      const n = words(state.summary);
+      const zoneOn = (site, zone) => state.zones.some(z => z.site === site && z.zone === zone);
+      const uc = cat.use_cases.find(u => u.code === state.use_case);
+      view.innerHTML = `
+        <a class="back" href="${projectId ? `#/project/${projectId}` : "#/"}">‹ ${projectId ? "Back to project" : "Projects"}</a>
+        <div class="head"><div><h1>${projectId ? "Edit project" : "New project"}</h1><p>Nothing is saved until you press ${projectId ? "Save changes" : "Create project"}. Readiness is checked on the project page.</p></div></div>
+        <div id="form-error"></div>
+        <form id="project-form" class="form" novalidate>
+          <section class="card"><h2>Program &amp; product</h2><div class="form-grid">
+            <label class="field">Program name<input type="text" name="program_name" value="${esc(state.program_name)}"></label>
+            <label class="field">Product name<input type="text" name="product_name" value="${esc(state.product_name)}"></label>
+            <label class="field">Product type<input type="text" name="product_type" list="product-types" value="${esc(state.product_type)}">
+              <datalist id="product-types">${cat.product_types.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
+            <label class="field">Product ID<input type="text" name="product_id" value="${esc(state.product_id)}"></label>
+            <label class="field wide">Product UUID<input type="text" name="product_uuid" class="mono" value="${esc(state.product_uuid)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+          </div></section>
+
+          <section class="card"><div class="card-head"><div><h2>Tech assets</h2><p>Every tech asset the change touches, each with its owner, UUID and TAT.</p></div>
+            <button type="button" class="button small" id="add-asset">Add tech asset</button></div>
+            <div class="table-box"><table><thead><tr><th>Asset ID</th><th>Name</th><th>Owner</th><th>UUID</th><th>TAT</th><th><span class="sr">Remove</span></th></tr></thead>
+            <tbody>${state.tech_assets.map((a, i) => `<tr class="asset-row">
+              ${["asset_id", "name", "owner", "uuid", "tat"].map(k => `<td><input type="text" data-asset="${i}" data-key="${k}" value="${esc(a[k])}" aria-label="Tech asset ${i + 1} ${k.replace("_", " ")}"${k === "uuid" || k === "tat" ? ' class="mono"' : ""}></td>`).join("")}
+              <td><button type="button" class="link-button" data-remove-asset="${i}" aria-label="Remove tech asset ${i + 1}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+          </section>
+
+          <section class="card"><h2>Scope</h2>
+            <fieldset><legend>Environments involved</legend><div class="toggles">${ENVS.map(e =>
+              `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
+            <fieldset><legend>Clouds involved</legend><div class="toggles">${cat.clouds.map(c =>
+              `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
+            ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) ? `<fieldset><legend>On-prem zones involved</legend><div class="grid">${cat.zones.map(s => `<div class="site"><strong>${esc(s.label)}</strong>
+              <div class="toggles">${s.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(s.site)}" value="${esc(z)}"${zoneOn(s.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div></fieldset>` : ""}
+            <fieldset><legend>Shared services involved</legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
+              `<label class="toggle"><input type="checkbox" data-scope="shared_services" value="${esc(s)}"${state.shared_services.includes(s) ? " checked" : ""}>${esc(s)}</label>`).join("")}
+              <label class="toggle"><input type="text" id="other-service" placeholder="Other service, press Enter" aria-label="Other shared service" style="min-height:30px;border:0;padding:0;width:200px"></label></div></fieldset>
+          </section>
+
+          <section class="card"><div class="card-head"><div><h2>Cloud account details</h2><p>One row per environment and cloud. AWS accounts, regions and VPCs come from AWS Inventory.</p></div>
+            ${aws.ready ? "" : '<span class="chip warn">AWS Inventory database not found</span>'}</div>
+            ${rows.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Cloud</th><th>Account / subscription</th><th>Region</th><th>VPC / VNet</th><th>Source</th></tr></thead>
+            <tbody>${rows.map(row => { const i = state.cloud_accounts.indexOf(row); return `<tr class="account-row"><td>${envBadge(row.env)}</td><td><strong>${row.cloud === "aws" ? "AWS" : "Azure"}</strong></td>
+              ${row.cloud === "aws" ? awsRow(row, i) : azureRow(row, i)}</tr>`; }).join("")}</tbody></table></div>`
+            : '<p class="muted">Choose environments and AWS or Azure in Scope to add accounts.</p>'}
+          </section>
+
+          <section class="card"><h2>Change details</h2><div class="form-grid">
+            <label class="field">Project name<input type="text" name="name" value="${esc(state.name)}" required></label>
+            <label class="field">Approved pattern (use case)<select name="use_case"><option value="">Choose a use case</option>${useCaseOptions()}</select></label>
+            <label class="field">Reference (Jira / request ID)<input type="text" name="reference" value="${esc(state.reference)}"></label>
+            <label class="field">Change owner / implementer<input type="text" name="change_owner" value="${esc(state.change_owner)}"></label>
+            <label class="field wide"><span style="display:flex;justify-content:space-between;gap:12px"><span>Summary</span><span id="counter" class="counter${n > limit ? " over" : ""}">${n} / ${limit} words</span></span>
+              <textarea name="summary" rows="3" class="${n > limit ? "over" : ""}">${esc(state.summary)}</textarea>
+              <small>Used for each change, prefixed with the environment, for example [DEV].</small></label>
+            <label class="field wide">Description<textarea name="description" rows="6">${esc(state.description)}</textarea>
+              <small>Account IDs, regions and VPCs are added per environment when each change is raised.</small></label>
+            <label class="field wide">Business justification<textarea name="justification" rows="3">${esc(state.justification)}</textarea></label>
+          </div></section>
+
+          <div class="save-bar"><span class="muted">${projectId ? esc(project.code) : "New project"}</span>
+            <a class="button" href="${projectId ? `#/project/${projectId}` : "#/"}">Cancel</a>
+            <button type="submit" class="button primary">${projectId ? "Save changes" : "Create project"}</button></div>
+        </form>`;
+      bind();
+    }
+
+    function bind() {
+      const form = $("#project-form");
+      form.querySelectorAll("input[name], textarea[name], select[name]").forEach(el => el.addEventListener("input", () => {
+        state[el.name] = el.value;
+        if (el.name === "summary") {
+          const n = words(el.value), over = n > limit;
+          $("#counter").textContent = `${n} / ${limit} words`;
+          $("#counter").classList.toggle("over", over);
+          el.classList.toggle("over", over);
+        }
+      }));
+      form.querySelector("select[name=use_case]").addEventListener("change", render);
+      form.querySelectorAll("[data-asset]").forEach(el => el.addEventListener("input", () => { state.tech_assets[+el.dataset.asset][el.dataset.key] = el.value; }));
+      form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
+      $("#add-asset").addEventListener("click", () => { state.tech_assets.push({asset_id: "", name: "", owner: "", uuid: "", tat: ""}); render(); });
+      form.querySelectorAll("[data-scope]").forEach(el => el.addEventListener("change", () => {
+        const list = state[el.dataset.scope];
+        if (el.checked && !list.includes(el.value)) list.push(el.value);
+        if (!el.checked) state[el.dataset.scope] = list.filter(v => v !== el.value);
+        if (el.dataset.scope !== "shared_services") render();
+      }));
+      form.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
+        state.zones = state.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
+        if (el.checked) state.zones.push({site: el.dataset.zone, zone: el.value});
+      }));
+      const other = $("#other-service");
+      other.addEventListener("keydown", event => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const value = other.value.trim();
+        if (value && !state.shared_services.includes(value)) { state.shared_services.push(value); render(); }
+      });
+      form.querySelectorAll("[data-acct]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", async () => {
+        const row = state.cloud_accounts[+el.dataset.acct];
+        row[el.dataset.key] = el.value;
+        if (row.cloud === "aws" && el.dataset.key === "account_id") {
+          const account = aws.accounts.find(a => a.account_id === el.value);
+          row.account_name = account ? (account.name || account.profile) : "";
+          row.region = account && account.regions.length === 1 ? account.regions[0] : "";
+          row.network_id = "";
+          row.source = account ? "aws_inventory" : "manual";
+          await loadNetworks(el.value);
+          render();
+        } else if (row.cloud === "aws" && el.dataset.key === "region") { row.network_id = ""; render(); }
+      }));
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = form.querySelector("button[type=submit]");
+        button.disabled = true;
+        try {
+          const body = {...state, cloud_accounts: accountRows()};
+          delete body.id; delete body.code; delete body.created_at; delete body.updated_at;
+          const saved = projectId ? await call(`/projects/${projectId}`, "PUT", body) : await call("/projects", "POST", body);
+          location.hash = `#/project/${saved.project.id}`;
+        } catch (error) {
+          showError($("#form-error"), error);
+          button.disabled = false;
+        }
+      });
+    }
+
+    render();
+  }
+
+  // ------------------------------------------------------------------ project detail
+
+  let poller = null;
+  const stopPolling = () => { clearTimeout(poller); poller = null; };
+  const PHASE = {starting: ["Starting", ""], waiting_login: ["Waiting for sign-in", "warn"], filling: ["Filling", ""], verifying: ["Reading back", ""],
+    waiting_save: ["Waiting for you to save", "warn"], done: ["Change captured", "ok"], stopped: ["Stopped", "plain"],
+    failed: ["Failed", "bad"], timeout: ["No change number seen", "warn"]};
+  const TABS = [["readiness", "Readiness"], ["discovery", "Discovery"], ["plan", "Plan"], ["raise", "Raise change"], ["history", "History"]];
+
+  async function projectPage(projectId, params) {
+    const data = await call(`/projects/${projectId}`);
+    const p = data.project;
+    const inScope = ENVS.filter(e => p.envs.includes(e));
+    const firstOpen = inScope.find(e => ["ready", "blocked", "raised"].includes(data.envs[e].state)) || inScope[0] || "dev";
+    const env = params.get("env") && p.envs.includes(params.get("env")) ? params.get("env") : firstOpen;
+    const tab = TABS.some(([id]) => id === params.get("tab")) ? params.get("tab") : "readiness";
+    const here = (changes = {}) => `#/project/${p.id}?` + new URLSearchParams({env, tab, ...changes}).toString();
+    const current = data.envs[env];
+    const latest = list => list[list.length - 1];
+
+    view.innerHTML = `
+      <a class="back" href="#/">‹ Projects</a>
+      <div class="head"><div><p class="mono" style="margin:0 0 4px">${esc(p.code)}</p><h1>${esc(p.name)}</h1>
+        <p>${data.use_case ? `${esc(data.use_case.code)} · ${esc(data.use_case.name)}` : "No use case chosen"}${p.change_owner ? " · " + esc(p.change_owner) : ""}${p.plan.locked_at ? " · Plan locked" : ""}</p></div>
+        <div class="actions"><a class="button" href="#/project/${p.id}/edit">Edit project</a></div></div>
+      <section aria-label="Environments" class="pipeline">${ENVS.map(e => {
+        const info = data.envs[e];
+        const on = p.envs.includes(e);
+        const last = latest(info.changes || []);
+        return `<button type="button" class="env env-${e} stage-card${on ? "" : " off"}" data-env="${e}" aria-pressed="${e === env}"${on ? "" : " disabled"}>
+          <span class="top">${envBadge(e)}${chip(STATE[info.state])}</span>
+          <span>${last ? `<span class="mono">${esc(last.crq)}</span><br><small class="muted">${esc((STATUS[last.status] || [last.status])[0])} · ${esc(windowText(last))}</small>` : `<small class="muted">${on ? "No change raised" : "Not in scope"}</small>`}</span>
+        </button>`; }).join("")}</section>
+      ${inScope.length ? `<nav class="tabs" role="tablist">${TABS.map(([id, label]) => `<a role="tab" href="${here({tab: id})}" aria-selected="${id === tab}">${label}${id === "plan" || id === "history" ? "" : ` · ${ENV_LABEL[env]}`}</a>`).join("")}</nav>
+      <div id="tab"></div>` : `<div class="empty">No environments in scope. <a href="#/project/${p.id}/edit">Edit the project</a> to choose them.</div>`}
+      <details class="card"><summary><strong>Delete project</strong></summary>
+        <p class="muted">Deletes the project and its change history in Change Pilot. Nothing in Smart IT changes.</p>
+        <div class="actions"><input type="text" id="delete-code" placeholder="Type ${esc(p.code)}" aria-label="Type the project code to confirm" style="max-width:220px">
+          <button type="button" class="button danger" id="delete">Delete</button></div><div id="delete-error"></div></details>`;
+
+    view.querySelectorAll(".stage-card[data-env]:not(.off)").forEach(b => b.addEventListener("click", () => { location.hash = here({env: b.dataset.env}); }));
+    $("#delete").addEventListener("click", async () => {
+      try { await call(`/projects/${p.id}?confirm=${encodeURIComponent($("#delete-code").value.trim())}`, "DELETE"); location.hash = "#/"; }
+      catch (error) { showError($("#delete-error"), error); }
+    });
+    if (!inScope.length) return;
+    const box = $("#tab");
+    if (tab === "readiness") readinessTab(box, data, env);
+    else if (tab === "discovery") await discoveryTab(box, p, env);
+    else if (tab === "plan") await planTab(box, p);
+    else if (tab === "raise") await raiseTab(box, data, env);
+    else historyTab(box, data);
+  }
+
+  function checksList(checks) {
+    return `<ul class="checks">${checks.map(c => `<li>${chip(CHECK[c.status])}<div><strong>${esc(c.name)}</strong>${c.detail ? `<small>${esc(c.detail)}</small>` : ""}</div></li>`).join("")}</ul>`;
+  }
+
+  function readinessTab(box, data, env) {
+    const p = data.project;
+    const checks = data.envs[env].checks;
+    const fails = checks.filter(c => c.status === "fail");
+    const acct = p.cloud_accounts.filter(a => a.env === env);
+    const zones = p.zones.map(z => z.zone).join(", ");
+    box.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(300px,2fr)">
+      <section class="card env env-${env}"><div class="card-head"><h2>${ENV_TITLE[env]} readiness</h2>
+        ${fails.length ? chip([`${fails.length} failing`, "bad"]) : chip(["Nothing blocking", "ok"])}</div>
+        ${checksList(checks)}
+        ${data.to_confirm.length ? `<details><summary><strong>Rules to confirm yourself (${data.to_confirm.length})</strong></summary>
+          <p class="muted" style="margin:8px 0">From the rule sets of ${esc(data.use_case.code)}. These are not checked automatically yet.</p>
+          <ul class="checks">${data.to_confirm.map(r => `<li><span class="mono">${esc(r.id)}</span><div><span>${esc(r.text)}</span>
+            <small>${esc(r.set_name)} · ${esc(CHECKED_AT[r.checked_at] || r.checked_at)} · ${r.severity === "block" ? "Blocks" : "Warns"}${r.example ? " · " + esc(r.example) : ""}</small></div></li>`).join("")}</ul></details>` : ""}
+      </section>
+      <section class="card"><h2>${ENV_LABEL[env]} details</h2><dl class="dl">
+        ${acct.length ? acct.map(a => `<dt>${a.cloud === "aws" ? "AWS" : "Azure"}</dt><dd><span class="mono">${esc(a.account_id || "—")}</span>${a.account_name ? " · " + esc(a.account_name) : ""}<br><small class="muted">${esc(a.region || "no region")} · ${esc(a.network_id || "no VPC/VNet")}</small></dd>`).join("") : "<dt>Accounts</dt><dd class=muted>None set</dd>"}
+        ${zones ? `<dt>On-prem</dt><dd>${esc(zones)}</dd>` : ""}
+        <dt>Window</dt><dd>${(p.plan.windows || {})[env] && p.plan.windows[env].start ? esc(when(p.plan.windows[env].start)) + " – " + esc(when(p.plan.windows[env].end)) : '<span class="muted">Not planned</span>'}</dd>
+        <dt>Tech assets</dt><dd>${p.tech_assets.length ? p.tech_assets.map(a => `${esc(a.name || a.asset_id)} <span class="mono muted">${esc(a.tat)}</span>`).join("<br>") : "—"}</dd>
+        <dt>Shared services</dt><dd>${esc(p.shared_services.join(", ") || "—")}</dd></dl>
+        <div class="actions"><a class="button primary" href="#/project/${p.id}?env=${env}&tab=raise">Raise ${ENV_LABEL[env]} change</a></div></section>
+    </div>`;
+  }
+
+  async function discoveryTab(box, p, env) {
+    const data = await call(`/projects/${p.id}/discovery?env=${env}`);
+    let targets = data.targets.map(t => ({kind: t.kind, host: t.host, port: t.port || "", label: t.label}));
+    const KIND = {dns: "DNS lookup", tcp: "Port check", route: "Route (traceroute)"};
+    const resultRows = data.results.map(r => `<tr>
+      <td>${r.status === "pass" ? chip(["Passed", "ok"]) : r.expected_reason ? chip(["Expected", "plain"]) : chip(["Failed", "bad"])}</td>
+      <td><strong>${esc(r.name)}</strong><br><small class="muted">${esc(r.kind === "inventory" ? "AWS Inventory" : "This machine")}</small></td>
+      <td class="mono" style="max-width:360px;overflow-wrap:anywhere">${esc(r.observed)}${r.output ? `<details><summary class="link-button" style="text-decoration:none">Output</summary><pre class="hint mono" style="white-space:pre-wrap;max-height:260px;overflow:auto">${esc(r.command)}\n${esc(r.output)}</pre></details>` : ""}</td>
+      <td>${r.status === "fail" ? (r.expected_reason ? `<small>${esc(r.expected_reason)}</small><br><button type="button" class="link-button" data-unexpect="${r.id}">Clear</button>`
+        : `<form class="expect" data-id="${r.id}" style="display:flex;gap:6px"><input type="text" name="reason" placeholder="Why it is expected" aria-label="Reason" style="min-height:34px"><button class="button small" type="submit">Mark expected</button></form>`) : ""}</td></tr>`).join("");
+
+    function render() {
+      box.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+        <section class="card"><div class="card-head"><div><h2>What to check for ${ENV_LABEL[env]}</h2><p>Runs from the machine OWL runs on. The account and VPC are always checked against AWS Inventory.</p></div></div>
+          <div class="table-box"><table><thead><tr><th>Check</th><th>Host or IP</th><th>Port</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
+          ${targets.map((t, i) => `<tr class="asset-row"><td><select data-t="${i}" data-k="kind" aria-label="Check ${i + 1} type" style="min-width:170px">${Object.entries(KIND).map(([k, v]) => `<option value="${k}"${k === t.kind ? " selected" : ""}>${v}</option>`).join("")}</select></td>
+            <td><input type="text" data-t="${i}" data-k="host" value="${esc(t.host)}" placeholder="service.example.internal" aria-label="Check ${i + 1} host"></td>
+            <td><input type="number" data-t="${i}" data-k="port" value="${esc(t.port)}" min="1" max="65535" aria-label="Check ${i + 1} port"${t.kind === "tcp" ? "" : " disabled"} style="width:96px"></td>
+            <td><button type="button" class="link-button" data-remove="${i}">Remove</button></td></tr>`).join("")}
+          </tbody></table></div>
+          <div class="actions"><button type="button" class="button small" id="add-target">Add check</button>
+            <button type="button" class="button small" id="save-targets">Save checks</button>
+            <button type="button" class="button primary" id="run">Save and run</button></div>
+          <div id="disc-error"></div></section>
+        <section class="card"><div class="card-head"><div><h2>Results</h2><p>${data.ran_at ? `Last run ${esc(when(data.ran_at))}` : "Not run yet"}. Failed checks block this environment until fixed or marked expected.</p></div></div>
+          ${data.results.length ? `<div class="table-box"><table><thead><tr><th>Status</th><th>Check</th><th>Seen</th><th></th></tr></thead><tbody>${resultRows}</tbody></table></div>` : '<p class="muted">Run the checks to see results.</p>'}
+        </section></div>`;
+      box.querySelectorAll("[data-t]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+        targets[+el.dataset.t][el.dataset.k] = el.value;
+        if (el.dataset.k === "kind") render();
+      }));
+      box.querySelectorAll("[data-remove]").forEach(el => el.addEventListener("click", () => { targets.splice(+el.dataset.remove, 1); render(); }));
+      $("#add-target").addEventListener("click", () => { targets.push({kind: "dns", host: "", port: "", label: ""}); render(); });
+      const save = () => call(`/projects/${p.id}/discovery/targets?env=${env}`, "PUT",
+        {targets: targets.filter(t => t.host.trim()).map(t => ({kind: t.kind, host: t.host.trim(), port: t.kind === "tcp" ? +t.port || null : null, label: t.label || ""}))});
+      $("#save-targets").addEventListener("click", async () => { try { await save(); route(); } catch (error) { showError($("#disc-error"), error); } });
+      $("#run").addEventListener("click", async event => {
+        event.target.disabled = true;
+        event.target.textContent = "Running…";
+        try { await save(); await call(`/projects/${p.id}/discovery/run?env=${env}`, "POST"); route(); }
+        catch (error) { showError($("#disc-error"), error); event.target.disabled = false; event.target.textContent = "Save and run"; }
+      });
+      box.querySelectorAll("form.expect").forEach(form => form.addEventListener("submit", async event => {
+        event.preventDefault();
+        try { await call(`/discovery/results/${form.dataset.id}`, "PUT", {reason: form.reason.value}); route(); }
+        catch (error) { showError($("#disc-error"), error); }
+      }));
+      box.querySelectorAll("[data-unexpect]").forEach(b => b.addEventListener("click", async () => {
+        await call(`/discovery/results/${b.dataset.unexpect}`, "PUT", {reason: ""}); route();
+      }));
+    }
+    render();
+  }
+
+  async function planTab(box, p) {
+    const data = await call(`/projects/${p.id}/plan`);
+    const locked = !!data.locked_at;
+    const state = {work_items: data.work_items.map(w => ({name: w.name, team: w.team, envs: {...w.envs}})),
+      prerequisites: data.prerequisites.map(x => ({text: x.text, done: !!x.done})),
+      windows: Object.fromEntries(data.envs.map(e => [e, {start: "", end: "", change_class: "", ...(data.windows[e] || {})}]))};
+    const dis = locked ? " disabled" : "";
+    const S = {needed: "Needed", exists: "Exists", not_needed: "Not needed"};
+
+    function render() {
+      box.innerHTML = `<div id="plan-error"></div>
+        <section class="card"><div class="card-head"><div><h2>What needs to be done</h2><p>From the use case steps; mark per environment what is needed.</p></div>
+          <div class="actions">${locked ? chip(["Locked " + day(data.locked_at), "plain"]) : `<button type="button" class="button small" id="generate">Add steps from ${esc(p.use_case || "use case")}</button>`}</div></div>
+          ${state.work_items.length ? `<div class="table-box"><table><thead><tr><th>Work item</th><th>Done by</th>${data.envs.map(e => `<th>${envMini(e, ENV_LABEL[e])}</th>`).join("")}<th></th></tr></thead><tbody>
+          ${state.work_items.map((w, i) => `<tr class="asset-row"><td><input type="text" data-w="${i}" data-k="name" value="${esc(w.name)}" aria-label="Work item ${i + 1}"${dis}></td>
+            <td><input type="text" data-w="${i}" data-k="team" value="${esc(w.team)}" aria-label="Work item ${i + 1} team"${dis}></td>
+            ${data.envs.map(e => `<td><select data-w="${i}" data-env="${e}" aria-label="${esc(w.name)} in ${ENV_LABEL[e]}"${dis}>${Object.entries(S).map(([k, v]) => `<option value="${k}"${(w.envs[e] || "needed") === k ? " selected" : ""}>${v}</option>`).join("")}</select></td>`).join("")}
+            <td>${locked ? "" : `<button type="button" class="link-button" data-del-w="${i}">Remove</button>`}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="muted">No work items yet.</p>'}
+          ${locked ? "" : '<div class="actions"><button type="button" class="button small" id="add-w">Add work item</button></div>'}</section>
+        <section class="card"><h2>Change sequence and windows</h2>
+          <div class="pipeline">${data.envs.map((e, i) => `<div class="env env-${e} stage-card" style="cursor:default">${envBadge(e)}
+            <small class="muted">Change ${i + 1} of ${data.envs.length}${i ? ` · opens after ${ENV_LABEL[data.envs[i - 1]]} is closed` : ""}</small>
+            <label class="field">Start<input type="datetime-local" data-win="${e}" data-k="start" value="${esc(state.windows[e].start)}"${dis}></label>
+            <label class="field">End<input type="datetime-local" data-win="${e}" data-k="end" value="${esc(state.windows[e].end)}"${dis}></label>
+            <label class="field">Class<select data-win="${e}" data-k="change_class"${dis}><option value="">Choose</option>${data.change_classes.map(c => `<option${c === state.windows[e].change_class ? " selected" : ""}>${c}</option>`).join("")}</select></label>
+            <small class="muted">${state.work_items.filter(w => (w.envs[e] || "needed") === "needed").length} work items</small></div>`).join("")}</div></section>
+        <section class="card"><h2>Outside the change records</h2>
+          ${state.prerequisites.map((x, i) => `<div class="actions"><label class="toggle"><input type="checkbox" data-pq="${i}"${x.done ? " checked" : ""}${dis}>${esc(x.text)}</label>${locked ? "" : `<button type="button" class="link-button" data-del-pq="${i}">Remove</button>`}</div>`).join("") || '<p class="muted">Nothing listed, for example partner confirmation, firewall request or CAB approval.</p>'}
+          ${locked ? "" : `<form id="add-pq" class="actions"><input type="text" name="text" placeholder="Add a prerequisite" aria-label="New prerequisite" style="max-width:420px"><button class="button small" type="submit">Add</button></form>`}</section>
+        <div class="save-bar"><span class="muted">${locked ? "Locked plans keep work items and dates fixed. Unlocking is possible until a change is recorded." : "Changes here are saved when you press Save plan."}</span>
+          ${locked ? '<button type="button" class="button" id="unlock">Unlock plan</button>' : '<button type="button" class="button" id="lock">Save and lock</button><button type="button" class="button primary" id="save-plan">Save plan</button>'}</div>`;
+      bind();
+    }
+    const body = () => ({work_items: state.work_items.filter(w => w.name.trim()), prerequisites: state.prerequisites,
+      windows: Object.fromEntries(Object.entries(state.windows).filter(([, w]) => w.start || w.end || w.change_class))});
+    function bind() {
+      box.querySelectorAll("[data-w][data-k]").forEach(el => el.addEventListener("input", () => { state.work_items[+el.dataset.w][el.dataset.k] = el.value; }));
+      box.querySelectorAll("[data-w][data-env]").forEach(el => el.addEventListener("change", () => { state.work_items[+el.dataset.w].envs[el.dataset.env] = el.value; render(); }));
+      box.querySelectorAll("[data-win]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => { state.windows[el.dataset.win][el.dataset.k] = el.value; }));
+      box.querySelectorAll("[data-pq]").forEach(el => el.addEventListener("change", () => { state.prerequisites[+el.dataset.pq].done = el.checked; }));
+      box.querySelectorAll("[data-del-w]").forEach(el => el.addEventListener("click", () => { state.work_items.splice(+el.dataset.delW, 1); render(); }));
+      box.querySelectorAll("[data-del-pq]").forEach(el => el.addEventListener("click", () => { state.prerequisites.splice(+el.dataset.delPq, 1); render(); }));
+      const add = $("#add-w");
+      if (add) add.addEventListener("click", () => { state.work_items.push({name: "", team: "", envs: Object.fromEntries(data.envs.map(e => [e, "needed"]))}); render(); });
+      const addPq = $("#add-pq");
+      if (addPq) addPq.addEventListener("submit", e => { e.preventDefault(); const t = addPq.text.value.trim(); if (t) { state.prerequisites.push({text: t, done: false}); render(); } });
+      const fail = error => showError($("#plan-error"), error);
+      const gen = $("#generate");
+      if (gen) gen.addEventListener("click", async () => { try { await call(`/projects/${p.id}/plan`, "PUT", body()); await call(`/projects/${p.id}/plan/generate`, "POST"); route(); } catch (error) { fail(error); } });
+      const save = $("#save-plan");
+      if (save) save.addEventListener("click", async () => { try { await call(`/projects/${p.id}/plan`, "PUT", body()); route(); } catch (error) { fail(error); } });
+      const lock = $("#lock");
+      if (lock) lock.addEventListener("click", async () => { try { await call(`/projects/${p.id}/plan`, "PUT", body()); await call(`/projects/${p.id}/plan/lock`, "POST"); route(); } catch (error) { fail(error); } });
+      const unlock = $("#unlock");
+      if (unlock) unlock.addEventListener("click", async () => { try { await call(`/projects/${p.id}/plan/unlock`, "POST"); route(); } catch (error) { fail(error); } });
+    }
+    render();
+  }
+
+  async function raiseTab(box, data, env) {
+    const p = data.project;
+    const [files, smart] = await Promise.all([call(`/projects/${p.id}/excel?env=${env}`), call("/smartit/status")]);
+    const checks = data.envs[env].checks;
+    const fails = checks.filter(c => c.status === "fail");
+    const gate = checks.find(c => c.id === "E-GATE" && c.status === "fail");
+    const dup = checks.find(c => c.id === "E-DUP" && c.status === "fail");
+    const window = (p.plan.windows || {})[env] || {};
+    const job = smart.active && smart.active.project_id === p.id ? smart.active : null;
+    box.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(320px,2fr)">
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+        <section class="card env env-${env}"><div class="card-head"><h2>1 · Readiness</h2>${fails.length ? chip([`${fails.length} failing`, "bad"]) : chip(["Nothing blocking", "ok"])}</div>
+          ${fails.length ? checksList(fails) : '<p class="muted" style="margin:0">All blocking checks pass. Warnings are on the Readiness tab.</p>'}</section>
+        <section class="card"><div class="card-head"><div><h2>2 · Excel attachment</h2><p>${data.use_case && data.use_case.excel_template ? `Template ${esc(data.use_case.excel_template)} with its cell map` : "Default workbook (no template for this use case yet)"}. Each file is read back and fingerprinted.</p></div>
+          <button type="button" class="button small" id="excel">Generate ${ENV_LABEL[env]} Excel</button></div>
+          <div id="excel-message"></div>
+          ${files.files.length ? `<div class="table-box"><table><thead><tr><th>File</th><th>Created</th><th>SHA-256</th></tr></thead><tbody>
+            ${files.files.map(f => `<tr><td>${f.exists ? `<a href="${API}/excel/${f.id}/download">${esc(f.filename)}</a>` : esc(f.filename) + " (missing)"}</td><td class="muted">${esc(when(f.created_at))}</td><td class="mono muted" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 12))}…</td></tr>`).join("")}</tbody></table></div>`
+            : '<p class="muted" style="margin:0">None yet. Starting the Smart IT automation makes a fresh one.</p>'}</section>
+        <section class="card"><div class="card-head"><div><h2>3 · Fill Smart IT</h2><p>Opens Smart IT in Chrome, fills the form from the field map, reads every field back, then waits for <strong>you</strong> to click Save. Change Pilot never saves.</p></div></div>
+          ${!smart.playwright ? `<div class="hint">Playwright is not installed for OWL's Python. In the owl folder run <code>backend/.venv/bin/pip install playwright</code> and restart OWL. It uses your installed Chrome.</div>` : ""}
+          ${dup ? `<div class="hint">Already open: <strong class="mono">${esc(dup.detail)}</strong>.</div>` : ""}
+          <div class="actions">
+            <button type="button" class="button primary" id="start"${!smart.playwright || dup || (smart.active && !job) ? " disabled" : ""}>Open Smart IT and fill ${ENV_LABEL[env]}</button>
+            ${fails.length && !dup ? `<label class="toggle"><input type="checkbox" id="force">Start despite ${fails.length} failing check${fails.length === 1 ? "" : "s"}</label>` : ""}
+            <a class="link-button" href="#/connections">Field map</a></div>
+          ${smart.active && !job ? `<div class="hint">Another Smart IT job is running for a different project.</div>` : ""}
+          <div id="job">${job ? "" : ""}</div></section>
+      </div>
+      <section class="card"><h2>Record by hand</h2><p class="muted" style="margin:0">If you raised the change yourself, record its number here.</p>
+        ${dup ? "" : `<form id="change-form" class="form" novalidate><div id="change-error"></div>
+          <label class="field">Change number<input type="text" name="crq" class="mono" placeholder="CRQ000001234567" required></label>
+          <label class="field">Smart IT link<input type="url" name="url" placeholder="${esc(data.settings.smartit_url)}…"></label>
+          <div class="form-grid" style="grid-template-columns:1fr 1fr">
+            <label class="field">Window start<input type="datetime-local" name="window_start" value="${esc(window.start || "")}"></label>
+            <label class="field">Window end<input type="datetime-local" name="window_end" value="${esc(window.end || "")}"></label></div>
+          <label class="field">Status<select name="status">${Object.entries(STATUS).filter(([k]) => !["closed", "cancelled", "failed"].includes(k)).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join("")}</select></label>
+          <label class="field">Summary<textarea name="summary" rows="3">[${ENV_LABEL[env].toUpperCase()}] ${esc(p.summary)}</textarea></label>
+          ${gate ? `<label class="field">Reason to record out of order<textarea name="override_reason" rows="2"></textarea><small>${esc(gate.detail)}. The reason is stored with the change.</small></label>` : ""}
+          <button type="submit" class="button">Record change</button></form>`}
+      </section></div>`;
+
+    $("#excel").addEventListener("click", async () => {
+      try { await call(`/projects/${p.id}/excel?env=${env}`, "POST"); route(); }
+      catch (error) { showError($("#excel-message"), error); }
+    });
+    $("#start").addEventListener("click", async event => {
+      event.target.disabled = true;
+      const force = $("#force") && $("#force").checked;
+      try { const r = await call(`/projects/${p.id}/smartit?env=${env}${force ? "&force=true" : ""}`, "POST"); follow(r.job.id); }
+      catch (error) { showError($("#job"), error); event.target.disabled = false; }
+    });
+    const form = $("#change-form");
+    if (form) form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const body = {project_id: p.id, env};
+      for (const [k, v] of new FormData(form).entries()) body[k] = String(v).trim();
+      try { await call("/changes", "POST", body); route(); } catch (error) { showError($("#change-error"), error); }
+    });
+    if (job) follow(job.id);
+
+    async function follow(jobId) {
+      stopPolling();
+      let r;
+      try { r = await call(`/smartit/jobs/${jobId}`); } catch (error) { showError($("#job"), error); return; }
+      const box = $("#job");
+      if (!box) return;
+      const s = r.status || {}, j = r.job;
+      const fields = s.fields || [];
+      const active = ["starting", "waiting_login", "filling", "verifying", "waiting_save"].includes(j.phase);
+      box.innerHTML = `<div class="card" style="background:var(--raised)">
+        <div class="card-head"><div>${chip(PHASE[j.phase] || [j.phase, "plain"])} <span class="muted">Job ${j.id}</span></div>
+          ${active ? `<button type="button" class="button small danger" id="stop">Stop</button>` : ""}</div>
+        <p style="margin:0">${esc(j.message || s.message || "")}</p>
+        ${fields.length ? `<div class="table-box"><table><thead><tr><th>Field</th><th>Filled with</th><th>Smart IT shows</th><th>Check</th></tr></thead><tbody>
+          ${fields.map(f => `<tr><td><strong>${esc(f.label)}</strong></td><td style="max-width:260px;white-space:pre-line;overflow-wrap:anywhere">${esc(f.intended)}</td>
+            <td style="max-width:260px;white-space:pre-line;overflow-wrap:anywhere">${f.error ? `<span class="error-text">${esc(f.error)}</span>` : esc(f.actual)}</td>
+            <td>${f.match ? chip([f.error ? "Skipped" : "Match", f.error ? "plain" : "ok"]) : chip(["Differs", "bad"])}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${j.crq ? `<div class="notice">Captured <strong class="mono">${esc(j.crq)}</strong>${j.change_id ? " and recorded in the register." : ""}</div>` : ""}
+        ${r.record_error ? `<div class="error">${esc(r.record_error)}</div>` : ""}
+        ${(s.screenshots || []).length ? `<div class="chips">${s.screenshots.map(n => `<a class="chip plain" href="${API}/smartit/jobs/${j.id}/screenshots/${encodeURIComponent(n)}" target="_blank" rel="noopener">${esc(n)}</a>`).join("")}</div>` : ""}
+      </div>`;
+      const stop = $("#stop");
+      if (stop) stop.addEventListener("click", async () => { stop.disabled = true; await call(`/smartit/jobs/${j.id}/stop`, "POST").catch(() => {}); follow(j.id); });
+      if (active) poller = setTimeout(() => follow(jobId), 2000);
+      else if (j.change_id) setTimeout(() => { if (location.hash.includes(`/project/${p.id}`)) route(); }, 2500);
+    }
+  }
+
+  function historyTab(box, data) {
+    const all = ENVS.flatMap(e => (data.envs[e].changes || []).map(c => ({...c, env: e}))).reverse();
+    box.innerHTML = `<section class="card"><h2>Change history</h2>${all.length ? `<div class="table-box"><table>
+      <thead><tr><th>Env</th><th>Change</th><th>Window</th><th>Status</th><th>Recorded</th><th>Notes</th></tr></thead>
+      <tbody>${all.map(c => `<tr><td>${envBadge(c.env)}</td><td>${crqLink(c)}</td><td>${esc(windowText(c))}</td><td>${statusChip(c.status)}</td><td class="muted">${day(c.raised_at)}</td><td class="muted" style="white-space:pre-line">${esc(c.notes)}</td></tr>`).join("")}</tbody></table></div>`
+      : '<p class="muted">No changes recorded yet.</p>'}</section>`;
+  }
+
+  // ------------------------------------------------------------------ changes register
+
+  async function changesPage(params) {
+    const mode = params.get("view") === "project" ? "project" : "env";
+    const status = params.get("status") || "", q = params.get("q") || "";
+    const data = await call(`/changes?status=${encodeURIComponent(status)}&q=${encodeURIComponent(q)}`);
+    const rows = data.changes;
+    const link = changes => "#/changes?" + new URLSearchParams({view: mode, status, q, ...changes}).toString();
+    const statusSelect = c => `<select data-change="${c.id}" aria-label="Status of ${esc(c.crq)}" style="min-height:32px;width:auto">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === c.status ? " selected" : ""}>${v[0]}</option>`).join("")}</select>`;
+    const table = list => `<div class="table-box"><table><thead><tr><th>Change</th><th>Project</th><th>Summary</th><th>Scheduled</th><th>Status</th><th>Recorded</th></tr></thead>
+      <tbody>${list.map(c => `<tr><td>${crqLink(c)}</td>
+        <td><a href="#/project/${c.project_id}?env=${c.env}">${esc(c.project_name)}</a><br><small class="muted">${esc(c.project_code)}${c.use_case ? " · " + esc(c.use_case) : ""}</small></td>
+        <td style="max-width:420px">${esc(c.summary)}</td><td>${esc(windowText(c))}</td><td>${statusSelect(c)}</td><td class="muted">${day(c.raised_at)}</td></tr>`).join("")}</tbody></table></div>`;
+
+    let body;
+    if (mode === "env") {
+      body = ENVS.map(e => {
+        const list = rows.filter(c => c.env === e);
+        const open = list.filter(c => ["pending_approval", "scheduled", "implemented"].includes(c.status)).length;
+        return `<section class="env env-${e} env-box" aria-label="${ENV_LABEL[e]} changes"><header>${envBadge(e)}
+          <div><h2>${ENV_TITLE[e]}</h2><span class="meta">${list.length ? (open ? `${open} open · ${list.length - open} closed or cancelled` : "None open") : "Nothing recorded"}</span></div>
+          <span class="count">${list.length} change${list.length === 1 ? "" : "s"}</span></header>
+          ${list.length ? table(list) : `<p class="none">No ${ENV_LABEL[e]} changes${status || q ? " match" : " recorded yet"}.</p>`}</section>`;
+      }).join("");
+    } else {
+      const projects = [...new Map(rows.map(c => [c.project_id, c])).values()];
+      body = projects.length ? projects.map(p => `<section class="card"><div class="card-head"><div><h2><a href="#/project/${p.project_id}">${esc(p.project_name)}</a></h2><p>${esc(p.project_code)}${p.use_case ? " · " + esc(p.use_case) : ""}</p></div></div>
+        <div class="pipeline">${ENVS.map(e => { const list = rows.filter(c => c.project_id === p.project_id && c.env === e); const last = list[0];
+          return `<div class="env env-${e} stage-card" style="cursor:default">${envBadge(e)}${last ? `${crqLink(last)}<small class="muted">${esc(windowText(last))}</small>${statusChip(last.status)}${list.length > 1 ? `<small class="muted">+${list.length - 1} earlier</small>` : ""}` : '<small class="muted">Not raised</small>'}</div>`; }).join("")}</div></section>`).join("")
+        : `<div class="empty">No changes${status || q ? " match" : " recorded yet"}.</div>`;
+    }
+
+    view.innerHTML = `
+      <div class="head"><div><h1>Changes</h1><p>Every change number recorded, with its Smart IT link and schedule.</p></div>
+        <div class="actions"><a class="button" href="${API}/changes.csv">Export CSV</a></div></div>
+      <div class="actions">
+        <div class="tabs" role="tablist" style="border:0">
+          <a role="tab" href="${link({view: "env"})}" aria-selected="${mode === "env"}">By environment</a>
+          <a role="tab" href="${link({view: "project"})}" aria-selected="${mode === "project"}">By project</a></div>
+        <label class="field" style="flex-direction:row;align-items:center">Status <select id="status-filter" style="width:auto"><option value="">All</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === status ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label>
+        <form id="search" style="margin-left:auto"><input type="search" name="q" value="${esc(q)}" placeholder="Change number, project or summary" aria-label="Search changes" style="width:300px"></form>
+      </div>
+      <div id="register-error"></div>
+      ${body}`;
+    $("#status-filter").addEventListener("change", e => { location.hash = link({status: e.target.value}); });
+    $("#search").addEventListener("submit", e => { e.preventDefault(); location.hash = link({q: new FormData(e.target).get("q")}); });
+    view.querySelectorAll("[data-change]").forEach(sel => {
+      const before = sel.value;
+      sel.addEventListener("change", async () => {
+        try { await call(`/changes/${sel.dataset.change}`, "PUT", {status: sel.value}); route(); }
+        catch (error) { sel.value = before; showError($("#register-error"), error); }
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ patterns and rules
+
+  async function patternsPage(params) {
+    const [cat, sets] = await Promise.all([getCatalog(true), call("/rule-sets")]);
+    const tab = ["aws", "azure", "onprem"].includes(params.get("tab")) ? params.get("tab") : "aws";
+    const setNames = Object.fromEntries(sets.rule_sets.map(s => [s.id, s.name]));
+    const statusKind = {approved: "ok", proposed: "warn", draft: "plain"};
+    const cards = tab === "onprem"
+      ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
+          <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
+          <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern" id="uc-${esc(u.code)}">
+          <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
+          <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
+          ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
+          <div class="chips">${u.rule_sets.length ? u.rule_sets.map(s => `<span class="chip">${esc(setNames[s] || s)}</span>`).join("") : '<span class="muted">No rule sets</span>'}${u.reaches_onprem ? '<span class="chip plain">Reaches on-prem</span>' : ""}</div>
+          <details><summary class="link-button" style="text-decoration:none">Edit</summary>
+            <form class="form use-case-form" data-code="${esc(u.code)}" style="margin-top:10px">
+              <label class="field">Name<input type="text" name="name" value="${esc(u.name)}"></label>
+              <label class="field">Description<textarea name="description" rows="3">${esc(u.description)}</textarea></label>
+              <label class="field">Also involves<input type="text" name="also_involves" value="${esc(u.also_involves)}"></label>
+              <label class="field">Status<select name="status">${["approved", "proposed", "draft"].map(s => `<option${s === u.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+              <fieldset><legend>Rule sets</legend><div class="toggles">${sets.rule_sets.map(s => `<label class="toggle"><input type="checkbox" name="rule_sets" value="${esc(s.id)}"${u.rule_sets.includes(s.id) ? " checked" : ""}>${esc(s.name)}</label>`).join("")}</div></fieldset>
+              <label class="toggle" style="align-self:flex-start"><input type="checkbox" name="reaches_onprem"${u.reaches_onprem ? " checked" : ""}>Reaches on-prem (asks for zones)</label>
+              <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save use case</button>
+            </form>
+            <form class="form use-case-extras" data-code="${esc(u.code)}" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:14px">
+              <label class="field">Steps (become a project's work items)<textarea name="steps" rows="5" placeholder="Step | Team, one per line">${esc(u.steps.map(x => x.team ? `${x.name} | ${x.team}` : x.name).join("\n"))}</textarea><small>One step per line: <code>Step | Team</code>.</small></label>
+              <div class="field">Excel template
+                <div class="actions">${u.excel_template ? `<a href="${API}/use-cases/${encodeURIComponent(u.code)}/template">${esc(u.excel_template)}</a><button type="button" class="link-button" data-remove-template="${esc(u.code)}">Remove</button>` : '<span class="muted" style="font-weight:400">None: the default workbook is used</span>'}
+                <input type="file" accept=".xlsx" data-template="${esc(u.code)}" aria-label="Upload Excel template for ${esc(u.code)}"></div></div>
+              <label class="field">Cell map (JSON)<textarea name="excel_map" rows="4" class="mono" placeholder='{"B2": "{project_name}", "Details!C4": "{account_id}"}'>${esc(Object.keys(u.excel_map).length ? JSON.stringify(u.excel_map, null, 2) : "")}</textarea>
+                <small>Which cell gets which value. Placeholders are listed on Connections › Smart IT automation.</small></label>
+              <div class="form-message"></div><button type="submit" class="button small" style="align-self:flex-start">Save steps and Excel map</button>
+            </form></details></article>`).join("");
+
+    const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
+      <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
+      <label class="field">Type<select name="type">${Object.entries(RULE_TYPE).map(([k, v]) => `<option value="${k}"${r && r.type === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field">Checked at<select name="checked_at">${Object.entries(CHECKED_AT).map(([k, v]) => `<option value="${k}"${r && r.checked_at === k ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field">If broken<select name="severity"><option value="block"${r && r.severity === "block" ? " selected" : ""}>Block</option><option value="warn"${r && r.severity === "warn" ? " selected" : ""}>Warn</option></select></label>
+      <label class="field wide">Format or example<input type="text" name="example" class="mono" value="${esc(r ? r.example : "")}"></label>
+      <div class="actions wide"><button type="submit" class="button small primary">${r ? "Save rule" : "Add rule"}</button>${r ? `<button type="button" class="button small danger" data-delete-rule="${esc(r.id)}">Delete</button>` : ""}<span class="form-message"></span></div>
+    </form>`;
+
+    view.innerHTML = `
+      <div class="head"><div><h1>Patterns &amp; rules</h1><p>Approved patterns decide what a project needs. Rule sets decide what must be true before a change is raised.</p></div></div>
+      <section class="card"><div class="card-head"><h2>Approved patterns</h2></div>
+        <nav class="tabs" role="tablist">${[["aws", "AWS"], ["azure", "Azure"], ["onprem", "On-prem"]].map(([id, label]) => {
+          const n = id === "onprem" ? cat.zones.reduce((t, s) => t + s.zones.length, 0) : cat.use_cases.filter(u => u.platform === id).length;
+          return `<a role="tab" href="#/patterns?tab=${id}" aria-selected="${tab === id}">${label} · ${n}</a>`; }).join("")}</nav>
+        <div class="grid">${cards}</div></section>
+      <section style="display:flex;flex-direction:column;gap:12px"><div class="card-head"><div><h2 style="margin:0">Audit readiness</h2>
+        <p class="muted" style="margin:4px 0 0">Rule sets checked during discovery, before a change is raised and when the Excel is generated. Rules marked Draft were written during design; replace them with the real standard.</p></div></div>
+        <div id="rules-error"></div>
+        ${sets.rule_sets.map(s => `<details class="set"><summary><strong>${esc(s.name)}</strong><span class="chip plain">${esc(s.kind)}</span>
+          <span class="muted">${s.rules.length} rules · used by ${s.used_by.length ? esc(s.used_by.join(", ")) : "no use case"}</span></summary>
+          <div class="body">${s.rules.map(r => `<details style="border-bottom:1px solid var(--line-soft);padding:8px 4px"><summary style="cursor:pointer;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline">
+              <span class="mono muted">${esc(r.id)}</span><span>${esc(r.text)}</span>${r.example ? `<code class="mono">${esc(r.example)}</code>` : ""}
+              <span class="chip plain">${esc(RULE_TYPE[r.type] || r.type)}</span><span class="chip plain">${esc(CHECKED_AT[r.checked_at] || r.checked_at)}</span>
+              ${chip(r.severity === "block" ? ["Blocks", "bad"] : ["Warns", "warn"])}${r.draft ? chip(["Draft", "plain"]) : ""}</summary>${ruleForm(r, s.id)}</details>`).join("")}
+            <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
+      </section>`;
+
+    view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const fd = new FormData(form);
+      const body = {name: fd.get("name"), description: fd.get("description"), also_involves: fd.get("also_involves"), status: fd.get("status"),
+        rule_sets: fd.getAll("rule_sets"), reaches_onprem: fd.get("reaches_onprem") === "on"};
+      try { await call(`/use-cases/${encodeURIComponent(form.dataset.code)}`, "PUT", body); route(); }
+      catch (error) { showError(form.querySelector(".form-message"), error); }
+    }));
+    view.querySelectorAll(".use-case-extras").forEach(form => form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const fd = new FormData(form);
+      const steps = String(fd.get("steps") || "").split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+        const [name, ...team] = l.split("|"); return {name: name.trim(), team: team.join("|").trim()}; });
+      let map = {};
+      try { map = String(fd.get("excel_map") || "").trim() ? JSON.parse(fd.get("excel_map")) : {}; }
+      catch { showError(form.querySelector(".form-message"), new Error("The cell map is not valid JSON.")); return; }
+      try { await call(`/use-cases/${encodeURIComponent(form.dataset.code)}/extras`, "PUT", {steps, excel_map: map}); route(); }
+      catch (error) { showError(form.querySelector(".form-message"), error); }
+    }));
+    view.querySelectorAll("[data-template]").forEach(input => input.addEventListener("change", async () => {
+      const file = input.files[0];
+      if (!file) return;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      try { await call(`/use-cases/${encodeURIComponent(input.dataset.template)}/template`, "POST", {filename: file.name, content_base64: btoa(binary)}); route(); }
+      catch (error) { showError(input.closest("form").querySelector(".form-message"), error); }
+    }));
+    view.querySelectorAll("[data-remove-template]").forEach(b => b.addEventListener("click", async () => {
+      await call(`/use-cases/${encodeURIComponent(b.dataset.removeTemplate)}/template`, "DELETE"); route();
+    }));
+    view.querySelectorAll(".rule-form").forEach(form => form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const fd = new FormData(form);
+      const body = Object.fromEntries(fd.entries());
+      try {
+        if (form.dataset.rule) await call(`/rules/${encodeURIComponent(form.dataset.rule)}`, "PUT", body);
+        else await call(`/rule-sets/${encodeURIComponent(form.dataset.set)}/rules`, "POST", body);
+        route();
+      } catch (error) { showError(form.querySelector(".form-message"), error); }
+    }));
+    view.querySelectorAll("[data-delete-rule]").forEach(b => b.addEventListener("click", async () => {
+      try { await call(`/rules/${encodeURIComponent(b.dataset.deleteRule)}`, "DELETE"); route(); }
+      catch (error) { showError($("#rules-error"), error); }
+    }));
+  }
+
+  // ------------------------------------------------------------------ connections
+
+  async function connectionsPage() {
+    const [overview, onprem, cat, smart] = await Promise.all([call("/overview"), call("/inventory/onprem"), getCatalog(true), call("/smartit/status")]);
+    const s = overview.settings;
+    const aws = overview.aws;
+    const fresh = age => age == null ? chip(["Never synced", "bad"]) : age > s.block_days ? chip([`${age} days old`, "bad"]) : age > s.warn_days ? chip([`${age} days old`, "warn"]) : chip([age === 0 ? "Today" : `${age} days old`, "ok"]);
+    view.innerHTML = `
+      <div class="head"><div><h1>Connections</h1><p>Where project details come from. Each inventory's database is the source of truth; Change Pilot reads it live.</p></div></div>
+      <div class="grid">
+        <section class="card"><div class="card-head"><h2>AWS Inventory</h2>${aws.ready ? chip(["Connected", "ok"]) : chip(["Not found", "bad"])}</div>
+          <p class="muted" style="margin:0">OWL module. Accounts, regions and VPCs for the project form and the readiness checks.</p>
+          <dl class="dl"><dt>Accounts</dt><dd>${aws.accounts}</dd><dt>Last sync</dt><dd>${aws.last_sync ? esc(aws.last_sync) : "—"}</dd><dt>Freshness</dt><dd>${fresh(aws.age_days)}</dd>
+            <dt>Database</dt><dd class="mono">${esc(aws.path || "—")}</dd></dl>
+          <div class="actions"><a class="button" href="../aws-inventory/#/sync">Sync in AWS Inventory</a></div></section>
+        <section class="card"><div class="card-head"><h2>Azure Inventory</h2>${chip(["Planned", "plain"])}</div>
+          <p class="muted" style="margin:0">OWL module, to be built like AWS Inventory. Until then, Azure rows on a project are entered by hand.</p></section>
+        <section class="card"><div class="card-head"><h2>On-prem Inventory</h2>${onprem.files.length ? chip([`${onprem.files.length} file${onprem.files.length === 1 ? "" : "s"}`, "ok"]) : chip(["No files", "warn"])}</div>
+          <p class="muted" style="margin:0">JSON files you upload. Every record needs <code>site</code> (US Traditional or US Central) and <code>zone</code>.</p></section>
+      </div>
+      <section class="card"><h2>On-prem files</h2>
+        <form id="upload" class="form-grid" style="align-items:end">
+          <label class="field">Type<select name="kind">${onprem.kinds.map(k => `<option value="${esc(k.id)}">${esc(k.label)} (needs ${esc(k.fields.join(", "))})</option>`).join("")}</select></label>
+          <label class="field">JSON file<input type="file" name="file" accept=".json,application/json" required></label>
+          <button type="submit" class="button primary">Upload</button>
+        </form>
+        <div id="upload-message"></div>
+        ${onprem.files.length ? `<div class="table-box"><table><thead><tr><th>Type</th><th>File</th><th>Records</th><th>Uploaded</th><th>Freshness</th></tr></thead>
+          <tbody>${onprem.files.map(f => `<tr><td>${esc(f.label)}</td><td class="mono">${esc(f.filename)}</td><td>${f.records}</td><td>${day(f.uploaded_at)}</td><td>${fresh(f.age_days)}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="muted">No files uploaded yet. A new upload of a type replaces the previous one.</p>'}
+        <details><summary class="link-button" style="text-decoration:none">Example file</summary><pre class="hint mono" style="white-space:pre-wrap">[
+  {"site": "US Central", "zone": "EZ1", "cidr": "10.0.0.0/16", "name": "Example range"},
+  {"site": "US Traditional", "zone": "DMZ-1", "cidr": "10.1.0.0/16"}
+]</pre></details>
+      </section>
+      <section class="card" id="smartit"><div class="card-head"><div><h2>Smart IT automation</h2>
+          <p>How Change Pilot fills the Smart IT form. It never clicks Save. Record the real form once with <code>playwright codegen</code> and update the field map from it.</p></div>
+          ${smart.playwright ? chip(["Playwright installed", "ok"]) : chip(["Playwright not installed", "warn"])}</div>
+        ${smart.playwright ? "" : '<div class="hint">In the owl folder run <code>backend/.venv/bin/pip install playwright</code>, then restart OWL. It drives your installed Chrome or Edge; no browser download is needed.</div>'}
+        <form id="smartit-form" class="form">
+          <div class="form-grid">
+            <label class="field wide">Create change address<input type="url" name="smartit_create_url" value="${esc(s.smartit_create_url)}"></label>
+            <label class="field">Browser<select name="browser_channel">${[["chrome", "Google Chrome"], ["msedge", "Microsoft Edge"], ["chromium", "Playwright Chromium (testing)"]].map(([k, v]) => `<option value="${k}"${k === s.browser_channel ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+            <label class="field">Wait for you to save (minutes)<input type="number" name="crq_wait_minutes" min="1" max="120" value="${s.crq_wait_minutes}"></label>
+            <label class="field">Smart IT date format<input type="text" name="smartit_date_format" class="mono" value="${esc(s.smartit_date_format)}"><small>Python strftime, e.g. %m/%d/%Y %I:%M %p → 12/09/2026 10:00 AM</small></label>
+          </div>
+          <label class="field">Field map (JSON, filled in order)<textarea name="field_map" rows="18" class="mono" spellcheck="false">${esc(JSON.stringify(s.field_map, null, 2))}</textarea>
+            <small>Each field: <code>key</code>, <code>label</code>, <code>kind</code> (${esc(cat.field_kinds.join(", "))}), <code>locator</code> (one of label, placeholder, css, ng_model, role+name; optional nth),
+            <code>value</code> with placeholders, <code>readback</code> (exact, contains, none), <code>optional</code>. Dropdowns and typeaheads may set <code>option_css</code>.</small></label>
+          <div class="actions"><button type="submit" class="button primary">Save automation settings</button><button type="button" class="button" id="reset-map">Reset field map to default</button><span id="smartit-message"></span></div>
+        </form>
+        <details><summary class="link-button" style="text-decoration:none">Placeholders (${Object.keys(cat.placeholders).length})</summary>
+          <div class="table-box"><table><tbody>${Object.entries(cat.placeholders).map(([k, v]) => `<tr><td class="mono">{${esc(k)}}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div></details>
+      </section>
+      <section class="card"><h2>Settings</h2>
+        <form id="settings" class="form-grid">
+          <label class="field">Smart IT address<input type="url" name="smartit_url" value="${esc(s.smartit_url)}"></label>
+          <label class="field">Summary word limit<input type="number" name="summary_words" min="10" max="500" value="${s.summary_words}"></label>
+          <label class="field">Warn when inventory is older than (days)<input type="number" name="warn_days" min="1" max="365" value="${s.warn_days}"></label>
+          <label class="field">Block raising when older than (days)<input type="number" name="block_days" min="1" max="365" value="${s.block_days}"></label>
+          <div class="actions wide"><button type="submit" class="button primary">Save settings</button><span id="settings-message"></span></div>
+        </form></section>`;
+
+    $("#upload").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.target, message = $("#upload-message");
+      const file = form.file.files[0];
+      if (!file) return;
+      try {
+        let content;
+        try { content = JSON.parse(await file.text()); } catch { throw new Error(`${file.name} is not valid JSON.`); }
+        const result = await call("/inventory/onprem", "POST", {kind: form.kind.value, filename: file.name, content});
+        message.innerHTML = `<div class="notice">${esc(file.name)}: ${result.records} records saved.</div>`;
+        setTimeout(route, 900);
+      } catch (error) { showError(message, error); }
+    });
+    $("#smartit-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const fd = new FormData(event.target);
+      try {
+        let fieldMap;
+        try { fieldMap = JSON.parse(fd.get("field_map")); } catch { throw new Error("The field map is not valid JSON."); }
+        await call("/settings/smartit", "PUT", {smartit_create_url: fd.get("smartit_create_url"), browser_channel: fd.get("browser_channel"),
+          crq_wait_minutes: +fd.get("crq_wait_minutes"), smartit_date_format: fd.get("smartit_date_format"), field_map: fieldMap});
+        catalog = null;
+        $("#smartit-message").innerHTML = '<span class="chip ok">Saved</span>';
+      } catch (error) { showError($("#smartit-message"), error); }
+    });
+    $("#reset-map").addEventListener("click", async () => { await call("/settings/smartit/reset-field-map", "POST"); catalog = null; route(); });
+    $("#settings").addEventListener("submit", async event => {
+      event.preventDefault();
+      const fd = new FormData(event.target);
+      try {
+        await call("/settings", "PUT", {smartit_url: fd.get("smartit_url"), summary_words: +fd.get("summary_words"), warn_days: +fd.get("warn_days"), block_days: +fd.get("block_days")});
+        catalog = null;
+        $("#settings-message").innerHTML = '<span class="chip ok">Saved</span>';
+      } catch (error) { showError($("#settings-message"), error); }
+    });
+  }
+
+  // ------------------------------------------------------------------ router
+
+  async function railStatus() {
+    try {
+      const o = await call("/overview");
+      const age = o.aws.age_days;
+      $("#rail-status").textContent = o.aws.ready ? `AWS Inventory: ${age == null ? "never synced" : age === 0 ? "synced today" : `${age}d old`}` : "AWS Inventory not found";
+    } catch { $("#rail-status").textContent = ""; }
+  }
+
+  async function route() {
+    stopPolling();
+    const [path, query = ""] = location.hash.replace(/^#/, "").split("?");
+    const params = new URLSearchParams(query);
+    const parts = path.split("/").filter(Boolean);
+    let nav = "projects";
+    if (parts[0] === "new") nav = "new";
+    else if (["changes", "patterns", "connections"].includes(parts[0])) nav = parts[0];
+    document.querySelectorAll(".rail a[data-nav]").forEach(link => {
+      if (link.dataset.nav === nav) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    try {
+      if (parts[0] === "new") await formPage(null);
+      else if (parts[0] === "project" && parts[2] === "edit") await formPage(+parts[1]);
+      else if (parts[0] === "project") await projectPage(+parts[1], params);
+      else if (parts[0] === "changes") await changesPage(params);
+      else if (parts[0] === "patterns") await patternsPage(params);
+      else if (parts[0] === "connections") await connectionsPage();
+      else await projectsPage();
+      document.title = `OWL · Change Pilot · ${nav[0].toUpperCase() + nav.slice(1)}`;
+    } catch (error) { failed(error); }
+  }
+
+  window.addEventListener("hashchange", () => { route(); view.focus({preventScroll: true}); window.scrollTo(0, 0); });
+  route();
+  railStatus();
+})();
