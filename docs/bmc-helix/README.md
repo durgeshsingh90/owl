@@ -22,7 +22,8 @@ Playwright drives your installed Chrome (or Edge): no `playwright install` downl
 | Raise change | Excel (template + cell map, or default workbook; read back; sha256), then **Open Smart IT and fill**: fills the form from the field map, reads every field back, shows the comparison and screenshots, waits for you to Save, captures the CRQ and records it. **Never clicks Save.** Manual recording is still there |
 | Changes register | By environment (coloured containers) or by project; status per change; CSV export |
 | Patterns & rules | Use cases (status, rule sets, steps, Excel template + cell map) and rule sets, all editable |
-| Connections | AWS Inventory status, on-prem JSON uploads, settings, **Smart IT automation**: create URL, browser, wait time, date format, field map |
+| On-prem services | A project picks services from **On-prem Inventory** (DAS, AKMS, …); their zone is ticked, readiness checks the service has data for each environment and its zone is in scope; values go into `{onprem_services}`, the description and the Excel |
+| Connections | AWS Inventory and On-prem Inventory status, zone range uploads, settings, **Smart IT automation**: create URL, browser, wait time, date format, field map |
 
 ## Code
 `backend/app/api/bmc_helix.py` (API) · `backend/app/bmchelix/` (store, catalog, readiness, inventory,

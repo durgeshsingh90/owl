@@ -100,6 +100,19 @@ def env_checks(project, env, settings, changes, use_case, extras=None):
     clashes = [f"{a['account_id']} is also set for {catalog.ENV_LABELS.get(others[(a['cloud'], a['account_id'].strip())], '?')}"
                for a in accounts if (a["cloud"], a["account_id"].strip()) in others]
     out.append(check("E-LEAK", "Account not reused from another environment", not clashes, "; ".join(clashes)))
+    located = {s["slug"]: s for s in inventory.onprem_services()}
+    chosen = {(z["site"], z["zone"]) for z in project.get("zones") or []}
+    for slug in project.get("onprem_services") or []:
+        svc = located.get(slug)
+        if svc and svc.get("zone"):
+            out.append(check("E-SVC-ZONE", f"{slug} zone ({svc['location']}) is in the project's on-prem zones",
+                             (svc["site"], svc["zone"]) in chosen, "" if (svc["site"], svc["zone"]) in chosen else "Tick it under Scope › On-prem zones"))
+        values = inventory.onprem_service_values(slug, env)
+        if values is None:
+            out.append(check("E-SVC", f"On-prem service {slug} in On-prem Inventory", False, "Not found; upload its JSON"))
+        else:
+            out.append(check("E-SVC", f"On-prem service {slug} has {catalog.ENV_LABELS[env]} details", bool(values),
+                             f"{len(values)} values" if values else f"No {catalog.ENV_LABELS[env]} section in its latest JSON", "warn"))
     if use_case and use_case["reaches_onprem"]:
         files = {f["kind"] for f in inventory.onprem_files()}
         out.append(check("E-ONPREM", "On-prem data centre CIDRs uploaded", "dc_cidrs" in files,

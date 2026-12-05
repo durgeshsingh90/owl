@@ -22,7 +22,8 @@ PLACEHOLDERS = {
     "justification": "Business justification", "env": "dev / stage / mtf / prod", "env_label": "Dev / Stage / MTF / Prod",
     "env_upper": "DEV / STAGE / MTF / PROD", "account_id": "AWS account ID", "account_name": "AWS account name",
     "region": "AWS region", "vpc_id": "AWS VPC", "azure_subscription": "Azure subscription", "azure_region": "Azure region",
-    "azure_vnet": "Azure VNet", "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
+    "azure_vnet": "Azure VNet", "onprem_services": "On-prem services' details for this environment (from On-prem Inventory)",
+    "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
     "tech_asset_ids": "Tech asset IDs", "tats": "TATs", "asset_owners": "Tech asset owners", "asset_uuids": "Tech asset UUIDs",
     "shared_services": "Shared services", "change_class": "Planned change class", "window_start": "Window start (ISO)",
     "window_end": "Window end (ISO)", "window_start_smartit": "Window start in the Smart IT date format",
@@ -53,6 +54,14 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         if live:
             aws["account_name"] = live["name"] or live["profile"] or aws.get("account_name", "")
     window = (plan.get("windows") or {}).get(env, {})
+    services = []
+    from app.bmchelix import inventory as _inventory
+
+    for slug in project.get("onprem_services") or []:
+        found = _inventory.onprem_service_values(slug, env)
+        if found:
+            services.append(f"On-prem service {slug}:\n" + "\n".join(
+                f"- {path}: {', '.join(v) if isinstance(v, list) else v}" for path, v in found.items()))
     zones = ", ".join(f"{catalog.ZONES[z['site']]['label']} {z['zone']}" for z in project.get("zones", []) if z["site"] in catalog.ZONES)
     assets = project.get("tech_assets", [])
     items = [w["name"] for w in work_items if (w.get("envs") or {}).get(env, "needed") == "needed"]
@@ -67,6 +76,7 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         lines.append(f"On-prem zones: {zones}")
     if assets:
         lines.append("Tech assets: " + "; ".join(f"{a['name'] or a['asset_id']} (TAT {a['tat']})" for a in assets))
+    lines.extend(services)
     if items:
         lines.append("Work items:\n" + "\n".join(f"- {i}" for i in items))
     description = str(project.get("description", "")).strip()
@@ -83,6 +93,7 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         "account_id": aws.get("account_id", ""), "account_name": aws.get("account_name", ""), "region": aws.get("region", ""),
         "vpc_id": aws.get("network_id", ""), "azure_subscription": azure.get("account_id", ""),
         "azure_region": azure.get("region", ""), "azure_vnet": azure.get("network_id", ""), "onprem_zones": zones,
+        "onprem_services": "\n".join(services),
         "tech_assets": ", ".join(a["name"] for a in assets if a["name"]),
         "tech_asset_ids": ", ".join(a["asset_id"] for a in assets if a["asset_id"]),
         "tats": ", ".join(a["tat"] for a in assets if a["tat"]),

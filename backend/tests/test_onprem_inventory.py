@@ -1,0 +1,147 @@
+"""On-prem Inventory: upload, preview the differences, versions with JSON copies, values per environment.
+
+The sample is shaped like the DCaaS Attestation Service file but every value is made up.
+"""
+
+import copy
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from main import app
+
+API = "/api/onprem-inventory"
+
+SAMPLE = {
+    "application": "Example Attestation Service (EAS)",
+    "source_file": "example-tad.pdf",
+    "environments": {
+        "dev": {"site": "STL", "fqdn": "eas.dev.example.internal", "app_ip": "192.0.2.14", "port": 17825,
+                "f5": "f5-eas-tcp", "private_link_service": "vpce-svc-0000000000000dev",
+                "aws_vpc_subnet": "198.51.100.0/25", "nated_ips": ["198.51.100.11", "198.51.100.28"]},
+        "stage": {"site": "STL", "fqdn": "eas.stage.example.internal", "app_ip": "192.0.2.24", "port": 17825},
+        "mtf": {"stl": {"fqdn": "eas-mtf.example.internal", "app_ip": "192.0.2.33", "sep_ip": "192.0.2.39", "port": 17825},
+                "ksc": {"fqdn": "eas-mtf.example.internal", "app_ip": "192.0.2.43", "sep_ip": "192.0.2.49", "port": 17825},
+                "new_pas_foundation": {"stl": {"sep_fqdn": "eas.mtf.apps.example.sep", "sep_ip": "192.0.2.59"}}},
+        "prod": {"stl": {"fqdn": "eas.example.internal", "app_ip": "203.0.113.14", "port": 17825, "aws_subnet": "198.51.100.128/25"},
+                 "nated_ips": ["198.51.100.140", "198.51.100.141"]},
+    },
+    "firewall_targets": {"stage": ["192.0.2.24"], "mtf": ["192.0.2.33", "192.0.2.43"], "prod": ["203.0.113.14"]},
+}
+
+
+def body(data, **extra):
+    return {"filename": "eas.json", "text": json.dumps(data, indent=2), **extra}
+
+
+class OnpremInventoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.env = patch.dict(os.environ, {"OWL_ONPREM_DB_PATH": os.path.join(self.tmp, "onprem-inventory.db")})
+        self.env.start()
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_first_upload_then_identical(self):
+        preview = self.client.post(f"{API}/preview", json=body(SAMPLE)).json()
+        self.assertEqual((preview["slug"], preview["status"]), ("eas", "new"))
+        self.assertGreater(preview["counts"]["added"], 20)
+        saved = self.client.post(f"{API}/upload", json=body(SAMPLE, note="From the TAD")).json()
+        self.assertTrue(saved["saved"])
+        self.assertEqual(saved["version"], 1)
+        # Same content, different formatting and key order: recognised as identical, not saved again.
+        shuffled = json.dumps(dict(reversed(list(SAMPLE.items()))))
+        again = self.client.post(f"{API}/upload", json={"filename": "eas.json", "text": shuffled}).json()
+        self.assertEqual((again["status"], again["saved"]), ("identical", False))
+        listed = self.client.get(f"{API}/services").json()["services"]
+        self.assertEqual([(s["slug"], s["version"], s["versions"]) for s in listed], [("eas", 1, 1)])
+        self.assertEqual(listed[0]["environments"], ["dev", "mtf", "prod", "stage"])
+
+    def test_reupload_shows_added_removed_changed(self):
+        self.client.post(f"{API}/upload", json=body(SAMPLE))
+        new = copy.deepcopy(SAMPLE)
+        new["environments"]["dev"]["app_ip"] = "192.0.2.15"                       # changed
+        new["environments"]["dev"]["nated_ips"] = ["198.51.100.28", "198.51.100.11", "198.51.100.40"]  # reordered + one added
+        del new["environments"]["stage"]["port"]                                    # removed
+        new["environments"]["mtf"]["bel"] = {"app_ip": "192.0.2.53"}               # added site
+        new["firewall_targets"]["prod"] = []                                        # list emptied
+        preview = self.client.post(f"{API}/preview", json=body(new)).json()
+        self.assertEqual(preview["status"], "changed")
+        changes = {(c["kind"], c["path"], c.get("old"), c.get("new")) for c in preview["changes"]}
+        self.assertIn(("changed", "environments.dev.app_ip", "192.0.2.14", "192.0.2.15"), changes)
+        self.assertIn(("added", "environments.dev.nated_ips[]", None, "198.51.100.40"), changes)
+        self.assertNotIn(("added", "environments.dev.nated_ips[]", None, "198.51.100.11"), changes)  # order is not a change
+        self.assertIn(("removed", "environments.stage.port", "17825", None), changes)
+        self.assertIn(("added", "environments.mtf.bel.app_ip", None, "192.0.2.53"), changes)
+        self.assertIn(("removed", "firewall_targets.prod[]", "203.0.113.14", None), changes)
+        # Previewing saves nothing.
+        self.assertEqual(self.client.get(f"{API}/services/eas").json()["version"], 1)
+        saved = self.client.post(f"{API}/upload", json=body(new)).json()
+        self.assertEqual(saved["version"], 2)
+        detail = self.client.get(f"{API}/services/eas").json()
+        self.assertEqual(detail["data"]["environments"]["dev"]["app_ip"], "192.0.2.15")
+        self.assertEqual([v["version"] for v in detail["versions"]], [2, 1])
+        v2 = self.client.get(f"{API}/services/eas/versions/2").json()
+        self.assertEqual(len(v2["changes"]), len(preview["changes"]))
+        # The JSON copy of each version is kept exactly as uploaded.
+        first = self.client.get(f"{API}/services/eas/versions/1/download")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(json.loads(first.content), SAMPLE)
+
+    def test_env_values(self):
+        self.client.post(f"{API}/upload", json=body(SAMPLE))
+        mtf = self.client.get(f"{API}/services/eas/env/mtf").json()["values"]
+        self.assertEqual(mtf["ksc.app_ip"], "192.0.2.43")
+        self.assertEqual(mtf["new_pas_foundation.stl.sep_ip"], "192.0.2.59")
+        self.assertEqual(mtf["firewall_targets[]"], ["192.0.2.33", "192.0.2.43"])
+        prod = self.client.get(f"{API}/services/eas/env/prod").json()["values"]
+        self.assertEqual(prod["nated_ips[]"], ["198.51.100.140", "198.51.100.141"])
+
+    def test_env_keyed_sections(self):
+        data = copy.deepcopy(SAMPLE)
+        data["environments"]["stage_int"] = {"fqdn": "eas.stage-int.example.internal"}
+        data["dns_entries"] = {"stage": "192.0.2.24", "stage_int": "192.0.2.25", "mtf_stl": "192.0.2.33", "mtf_ksc": "192.0.2.43"}
+        self.client.post(f"{API}/upload", json=body(data))
+        stage = self.client.get(f"{API}/services/eas/env/stage").json()["values"]
+        self.assertEqual(stage["dns_entries"], "192.0.2.24")
+        self.assertNotIn("dns_entries.stage_int", stage)  # stage_int is its own environment
+        mtf = self.client.get(f"{API}/services/eas/env/mtf").json()["values"]
+        self.assertEqual((mtf["dns_entries.mtf_stl"], mtf["dns_entries.mtf_ksc"]), ("192.0.2.33", "192.0.2.43"))
+        stage_int = self.client.get(f"{API}/services/eas/env/stage_int").json()["values"]
+        self.assertEqual(stage_int["dns_entries"], "192.0.2.25")
+
+    def test_bad_files(self):
+        for text, word in (("{", "JSON"), ("[]", "object"), ('{"environments": {"dev": {}}}', "application"),
+                           ('{"application": "X"}', "environments")):
+            r = self.client.post(f"{API}/preview", json={"filename": "x.json", "text": text})
+            self.assertEqual(r.status_code, 400)
+            self.assertIn(word, r.json()["detail"])
+
+    def test_location_default_and_edit(self):
+        das = {"application": "Example Attestation Service (DAS)", "environments": {"dev": {"app_ip": "192.0.2.1"}}}
+        self.client.post(f"{API}/upload", json=body(das))
+        got = self.client.get(f"{API}/services/das").json()
+        self.assertEqual((got["site"], got["zone"], got["location"]), ("us_traditional", "DMZ-4", "US Traditional › DMZ-4"))
+        self.client.post(f"{API}/upload", json=body(SAMPLE))
+        self.assertEqual(self.client.get(f"{API}/services/eas").json()["location"], "")
+        self.assertEqual(self.client.put(f"{API}/services/eas/location", json={"site": "us_central", "zone": "DMZ-1"}).status_code, 400)
+        moved = self.client.put(f"{API}/services/eas/location", json={"site": "us_central", "zone": "EZ2"}).json()
+        self.assertEqual(moved["location"], "US Central › EZ2")
+        self.assertEqual(self.client.get(f"{API}/locations").json()["locations"][0]["zones"], ["DMZ-1", "DMZ-4"])
+
+    def test_delete_needs_confirmation(self):
+        self.client.post(f"{API}/upload", json=body(SAMPLE))
+        self.assertEqual(self.client.delete(f"{API}/services/eas").status_code, 400)
+        self.assertEqual(self.client.delete(f"{API}/services/eas", params={"confirm": "eas"}).status_code, 200)
+        self.assertEqual(self.client.get(f"{API}/services/eas").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

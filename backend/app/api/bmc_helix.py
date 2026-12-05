@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 router = APIRouter(prefix="/api/bmc-helix")
 
 CRQ = re.compile(r"^CRQ\d{6,20}$")
-JSON_FIELDS = ("envs", "clouds", "zones", "shared_services")
+JSON_FIELDS = ("envs", "clouds", "zones", "shared_services", "onprem_services")
 
 
 # ------------------------------------------------------------------ models
@@ -67,6 +67,7 @@ class ProjectIn(BaseModel):
     clouds: list[str] = []
     zones: list[Zone] = []
     shared_services: list[str] = Field(default_factory=list, max_length=50)
+    onprem_services: list[str] = Field(default_factory=list, max_length=20)
     tech_assets: list[TechAsset] = Field(default_factory=list, max_length=200)
     cloud_accounts: list[CloudAccount] = Field(default_factory=list, max_length=40)
 

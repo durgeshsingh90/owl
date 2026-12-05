@@ -104,7 +104,7 @@
   const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "",
     use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
     envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
-    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], cloud_accounts: []});
+    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], cloud_accounts: [], onprem_services: []});
 
   let awsAccounts = null;
   const networks = {};
@@ -119,10 +119,11 @@
   }
 
   async function formPage(projectId) {
-    const [cat, aws] = await Promise.all([getCatalog(true), loadAws()]);
+    const [cat, aws, onprem] = await Promise.all([getCatalog(true), loadAws(), fetch("/api/onprem-inventory/services", {cache: "no-store"}).then(r => r.ok ? r.json() : {services: []}).catch(() => ({services: []}))]);
     let project = blankProject();
     if (projectId) project = (await call(`/projects/${projectId}`)).project;
     const state = JSON.parse(JSON.stringify(project));
+    state.onprem_services = state.onprem_services || [];
     const limit = cat.settings.summary_words || 80;
     await Promise.all(state.cloud_accounts.filter(a => a.cloud === "aws").map(a => loadNetworks(a.account_id)));
 
@@ -201,6 +202,9 @@
               `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
             ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) ? `<fieldset><legend>On-prem zones involved</legend><div class="grid">${cat.zones.map(s => `<div class="site"><strong>${esc(s.label)}</strong>
               <div class="toggles">${s.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(s.site)}" value="${esc(z)}"${zoneOn(s.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div></fieldset>` : ""}
+            <fieldset><legend>On-prem services involved <small style="font-weight:400" class="muted">from On-prem Inventory</small></legend>
+              ${onprem.services.length ? `<div class="toggles">${onprem.services.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-site="${esc(s.site)}" data-zone-of="${esc(s.zone)}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location)}</small>` : ""}</label>`).join("")}</div>`
+                : '<p class="muted" style="margin:0">No services yet. <a href="../onprem-inventory/#/upload">Upload one in On-prem Inventory</a>.</p>'}</fieldset>
             <fieldset><legend>Shared services involved</legend><div class="toggles">${[...new Set([...cat.shared_services, ...state.shared_services])].map(s =>
               `<label class="toggle"><input type="checkbox" data-scope="shared_services" value="${esc(s)}"${state.shared_services.includes(s) ? " checked" : ""}>${esc(s)}</label>`).join("")}
               <label class="toggle"><input type="text" id="other-service" placeholder="Other service, press Enter" aria-label="Other shared service" style="min-height:30px;border:0;padding:0;width:200px"></label></div></fieldset>
@@ -254,6 +258,17 @@
         if (el.checked && !list.includes(el.value)) list.push(el.value);
         if (!el.checked) state[el.dataset.scope] = list.filter(v => v !== el.value);
         if (el.dataset.scope !== "shared_services") render();
+      }));
+      form.querySelectorAll("[data-svc]").forEach(el => el.addEventListener("change", () => {
+        state.onprem_services = state.onprem_services.filter(s => s !== el.dataset.svc);
+        if (el.checked) {
+          state.onprem_services.push(el.dataset.svc);
+          // The service's zone comes with it: tick On-prem and the zone.
+          if (!state.clouds.includes("onprem")) state.clouds.push("onprem");
+          const site = el.dataset.site, zone = el.dataset.zoneOf;
+          if (site && zone && !state.zones.some(z => z.site === site && z.zone === zone)) state.zones.push({site, zone});
+        }
+        render();
       }));
       form.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
         state.zones = state.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
@@ -374,6 +389,7 @@
       <section class="card"><h2>${ENV_LABEL[env]} details</h2><dl class="dl">
         ${acct.length ? acct.map(a => `<dt>${a.cloud === "aws" ? "AWS" : "Azure"}</dt><dd><span class="mono">${esc(a.account_id || "—")}</span>${a.account_name ? " · " + esc(a.account_name) : ""}<br><small class="muted">${esc(a.region || "no region")} · ${esc(a.network_id || "no VPC/VNet")}</small></dd>`).join("") : "<dt>Accounts</dt><dd class=muted>None set</dd>"}
         ${zones ? `<dt>On-prem</dt><dd>${esc(zones)}</dd>` : ""}
+        ${(p.onprem_services || []).length ? `<dt>On-prem services</dt><dd>${p.onprem_services.map(s => `<a href="../onprem-inventory/#/service/${encodeURIComponent(s)}?env=${env}">${esc(s)}</a>`).join(", ")}</dd>` : ""}
         <dt>Window</dt><dd>${(p.plan.windows || {})[env] && p.plan.windows[env].start ? esc(when(p.plan.windows[env].start)) + " – " + esc(when(p.plan.windows[env].end)) : '<span class="muted">Not planned</span>'}</dd>
         <dt>Tech assets</dt><dd>${p.tech_assets.length ? p.tech_assets.map(a => `${esc(a.name || a.asset_id)} <span class="mono muted">${esc(a.tat)}</span>`).join("<br>") : "—"}</dd>
         <dt>Shared services</dt><dd>${esc(p.shared_services.join(", ") || "—")}</dd></dl>
@@ -761,7 +777,8 @@
   // ------------------------------------------------------------------ connections
 
   async function connectionsPage() {
-    const [overview, onprem, cat, smart] = await Promise.all([call("/overview"), call("/inventory/onprem"), getCatalog(true), call("/smartit/status")]);
+    const [overview, onprem, cat, smart, services] = await Promise.all([call("/overview"), call("/inventory/onprem"), getCatalog(true), call("/smartit/status"),
+      fetch("/api/onprem-inventory/services", {cache: "no-store"}).then(r => r.ok ? r.json() : {services: []}).catch(() => ({services: []}))]);
     const s = overview.settings;
     const aws = overview.aws;
     const fresh = age => age == null ? chip(["Never synced", "bad"]) : age > s.block_days ? chip([`${age} days old`, "bad"]) : age > s.warn_days ? chip([`${age} days old`, "warn"]) : chip([age === 0 ? "Today" : `${age} days old`, "ok"]);
@@ -775,10 +792,12 @@
           <div class="actions"><a class="button" href="../aws-inventory/#/sync">Sync in AWS Inventory</a></div></section>
         <section class="card"><div class="card-head"><h2>Azure Inventory</h2>${chip(["Planned", "plain"])}</div>
           <p class="muted" style="margin:0">OWL module, to be built like AWS Inventory. Until then, Azure rows on a project are entered by hand.</p></section>
-        <section class="card"><div class="card-head"><h2>On-prem Inventory</h2>${onprem.files.length ? chip([`${onprem.files.length} file${onprem.files.length === 1 ? "" : "s"}`, "ok"]) : chip(["No files", "warn"])}</div>
-          <p class="muted" style="margin:0">JSON files you upload. Every record needs <code>site</code> (US Traditional or US Central) and <code>zone</code>.</p></section>
+        <section class="card"><div class="card-head"><h2>On-prem Inventory</h2>${services.services.length ? chip([`${services.services.length} service${services.services.length === 1 ? "" : "s"}`, "ok"]) : chip(["No services", "warn"])}</div>
+          <p class="muted" style="margin:0">OWL module. On-prem services (DAS, AKMS, …) from versioned JSON uploads; the source of truth for their FQDNs, IPs, ports and firewall targets.</p>
+          ${services.services.length ? `<dl class="dl">${services.services.map(x => `<dt>${esc(x.slug)}</dt><dd>${esc(x.name)}<br><small class="muted">${esc(x.location || "No location")} · v${x.version}</small></dd>`).join("")}</dl>` : ""}
+          <div class="actions"><a class="button" href="../onprem-inventory/">Open On-prem Inventory</a></div></section>
       </div>
-      <section class="card"><h2>On-prem files</h2>
+      <section class="card"><h2>Zone ranges</h2><p class="muted" style="margin:0">Data centre CIDRs, firewall zones, DNS forwarders and load balancers per zone. Service details belong in On-prem Inventory.</p>
         <form id="upload" class="form-grid" style="align-items:end">
           <label class="field">Type<select name="kind">${onprem.kinds.map(k => `<option value="${esc(k.id)}">${esc(k.label)} (needs ${esc(k.fields.join(", "))})</option>`).join("")}</select></label>
           <label class="field">JSON file<input type="file" name="file" accept=".json,application/json" required></label>

@@ -101,6 +101,15 @@ def _default_workbook(values, project, env, work_items):
     assets.append(["Asset ID", "Name", "Owner", "UUID", "TAT"])
     for a in project.get("tech_assets", []):
         assets.append([a["asset_id"], a["name"], a["owner"], a["uuid"], a["tat"]])
+    onprem = wb.create_sheet("On-prem services")
+    onprem.append(["Service", "Field", "Value"])
+    from app.bmchelix import inventory as _inventory
+
+    for slug in project.get("onprem_services") or []:
+        for path, value in (_inventory.onprem_service_values(slug, env) or {}).items():
+            onprem.append([slug, path, ", ".join(value) if isinstance(value, list) else value])
+    for cell in onprem[1]:
+        cell.font = bold
     items = wb.create_sheet("Work items")
     items.append(["Work item", "Done by", catalog.ENV_LABELS[env]])
     for w in work_items:

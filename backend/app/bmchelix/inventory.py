@@ -139,6 +139,26 @@ def save_onprem(kind, filename, records):
         return cur.lastrowid
 
 
+def onprem_services():
+    """Services in On-prem Inventory (the source of truth for on-prem service details)."""
+    from app.onprem import store as onprem
+
+    try:
+        return onprem.services()
+    except Exception:  # noqa: BLE001 - an unreadable on-prem database reads as "no services"
+        return []
+
+
+def onprem_service_values(slug, env):
+    """One service's values for one environment, read now from On-prem Inventory; None if the service is unknown."""
+    from app.onprem import store as onprem
+
+    try:
+        return onprem.env_values(slug, env)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def onprem_files():
     store.ensure()
     with store.connection() as db:

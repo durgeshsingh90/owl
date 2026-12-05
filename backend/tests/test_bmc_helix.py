@@ -1,5 +1,6 @@
 """BMC Helix: projects, readiness checks, the changes register and its gates, rules, on-prem uploads."""
 
+import json
 import os
 import shutil
 import sqlite3
@@ -64,6 +65,7 @@ class ChangePilotTest(unittest.TestCase):
         self.env = patch.dict(os.environ, {
             "OWL_BMC_HELIX_DB_PATH": os.path.join(self.tmp, "bmc-helix.db"),
             "OWL_AWS_INVENTORY_DIR": self.inventory,
+            "OWL_ONPREM_DB_PATH": os.path.join(self.tmp, "onprem-inventory.db"),
         })
         self.env.start()
         self.client = TestClient(app)
@@ -245,6 +247,36 @@ const timer = setInterval(() => {
   }
 }, 300);
 </script></body></html>"""
+
+
+class OnpremServicesTest(ChangePilotTest):
+    def test_project_uses_onprem_service(self):
+        import io
+        import openpyxl
+        das = {"application": "Example Attestation Service (DAS)",
+               "environments": {"dev": {"fqdn": "das.dev.example.internal", "app_ip": "192.0.2.14", "nated_ips": ["198.51.100.1", "198.51.100.2"]}},
+               "firewall_targets": {"dev": ["192.0.2.14"]}}
+        self.client.post("/api/onprem-inventory/upload", json={"filename": "das.json", "text": json.dumps(das)})
+        data = self.create(onprem_services=["das", "missing"], envs=["dev", "stage"])
+        dev = {c["id"] + c["name"]: c for c in data["envs"]["dev"]["checks"]}
+        svc = [c for c in data["envs"]["dev"]["checks"] if c["id"] == "E-SVC"]
+        self.assertEqual({c["status"] for c in svc}, {"pass", "fail"})  # das found with Dev values, missing not found
+        zone = [c for c in data["envs"]["dev"]["checks"] if c["id"] == "E-SVC-ZONE"][0]
+        self.assertEqual(zone["status"], "fail")  # DMZ-4 not ticked
+        stage = [c for c in data["envs"]["stage"]["checks"] if c["id"] == "E-SVC" and "das" in c["name"]][0]
+        self.assertEqual(stage["status"], "warn")  # no Stage section in the file
+        pid = data["project"]["id"]
+        data = self.client.put(f"{API}/projects/{pid}", json=project_body(onprem_services=["das"], envs=["dev", "stage"],
+                                                                         zones=[{"site": "us_traditional", "zone": "DMZ-4"}])).json()
+        zone = [c for c in data["envs"]["dev"]["checks"] if c["id"] == "E-SVC-ZONE"][0]
+        self.assertEqual(zone["status"], "pass")
+        values = self.client.get(f"{API}/projects/{pid}/values", params={"env": "dev"}).json()["values"]
+        self.assertIn("- app_ip: 192.0.2.14", values["onprem_services"])
+        self.assertIn("- nated_ips[]: 198.51.100.1, 198.51.100.2", values["description_env"])
+        made = self.client.post(f"{API}/projects/{pid}/excel", params={"env": "dev"}).json()
+        wb = openpyxl.load_workbook(io.BytesIO(self.client.get(f"{API}/excel/{made['id']}/download").content))
+        rows = [[c.value for c in r] for r in wb["On-prem services"].iter_rows(min_row=2)]
+        self.assertIn(["das", "firewall_targets[]", "192.0.2.14"], rows)
 
 
 class ChangePilotPhaseTwoTest(ChangePilotTest):
