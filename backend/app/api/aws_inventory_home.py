@@ -348,14 +348,24 @@ def start_login():
     command = state["login"].get("command") or default_command(script)
     log_file = login_status_path().with_name("login.log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":  # its own console window, as when run from cmd
-        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE}
+    if os.name == "nt":
+        # Its own visible console window, as when run from cmd. Not shell=True: Python hides the window
+        # of a shell=True command (SW_HIDE), so a script waiting for input, or a browser it opens, is never seen.
+        # The window stays open on an error so its message can be read.
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 1  # SW_SHOWNORMAL
+        # /s /c "…": cmd takes everything between the outer quotes as typed, inner quotes included.
+        argv = (f'"{os.environ.get("COMSPEC", "cmd.exe")}" /s /c "title OWL - aws_login.py && {command} '
+                f'|| (echo. & echo aws_login.py ended with an error. & pause & exit /b 1)"')
+        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": info}
         out = None
     else:
-        options = {"start_new_session": True, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
+        argv = command
+        options = {"start_new_session": True, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True}
         out = open(log_file, "w", encoding="utf-8")
     try:
-        process = subprocess.Popen(command, shell=True, cwd=str(Path(script).parent), stdout=out, **options)
+        process = subprocess.Popen(argv, cwd=str(Path(script).parent), stdout=out, **options)
     except OSError as e:
         raise HTTPException(500, f"Could not run {command}: {e}")
     finally:
@@ -365,6 +375,33 @@ def start_login():
     write_login({"state": "running", "pid": process.pid, "started": inv.now_iso(), "t0": time.time(), "command": command,
                  "profiles": {p: {"status": "logging in"} for p in profiles}})
     return {"ok": True, "pid": process.pid, "command": command, "profiles": profiles}
+
+
+@router.post("/login/stop")
+def stop_login():
+    """Ends a Log in to all that hangs: the command and everything it started."""
+    status = inv.read_json(login_status_path(), {}) or {}
+    pid = status.get("pid")
+    if status.get("state") != "running" or not pid:
+        raise HTTPException(409, "Log in to all is not running.")
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+        else:
+            os.killpg(pid, 9)
+    except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
+        pass
+    process = LOGIN["process"]
+    if process is not None and process.pid == pid:
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    at = inv.now_iso()
+    status.update(state="stopped", finished=at, message="Stopped from OWL.",
+                  profiles={p: {"status": "failed", "at": at, "message": "Stopped"} for p in status.get("profiles") or {}})
+    write_login(status)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------------- changes feed

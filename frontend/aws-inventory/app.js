@@ -263,9 +263,9 @@
         <form id="login-path" class="inline-form"><label><span class="sr">Path of aws_login.py</span><input name="script" placeholder="/Users/you/tools/aws_login.py" required></label><button class="button small" type="submit">Save</button></form></section>`;
     }
     if (login.running) {
-      return `<section class="strip run">${LOCK_ICON}<div><strong>aws_login.py is running.</strong> On Windows it has its own window, as in a command prompt; answer anything it asks there. This page updates when it ends.</div></section>`;
+      return `<section class="strip run">${LOCK_ICON}<div><strong>aws_login.py is running</strong> in its own command prompt window titled “OWL - aws_login.py” (check the taskbar); answer anything it asks there. This page updates when it ends.</div><button class="button small" type="button" id="login-stop">Stop</button></section>`;
     }
-    if (login.state === "failed" || login.state === "ended") {
+    if (login.state === "failed" || login.state === "ended" || login.state === "stopped") {
       return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not finish cleanly</strong> (${esc(when(login.finished))})${login.message ? `: ${esc(login.message)}` : "."}</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
     }
     if (need.length) {
@@ -292,6 +292,12 @@
       }
     };
     $("#login-all").addEventListener("click", event => start(event.currentTarget));
+    const stop = $("#login-stop");
+    if (stop) stop.addEventListener("click", async () => {
+      busy(stop, "Stopping…");
+      try { await send("/login/stop", "POST", {}); await homePage(); }
+      catch (e) { message(box, e.message, true); idleButton(stop); }
+    });
     view.querySelectorAll("[data-login-again]").forEach(b => b.addEventListener("click", () => start(b)));
     const pathForm = $("#login-path");
     if (pathForm) pathForm.addEventListener("submit", async event => {

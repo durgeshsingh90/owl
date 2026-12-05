@@ -223,6 +223,14 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(status["state"], "failed")
             self.assertEqual(status["profiles"]["a-dev"]["status"], "failed")
             self.assertIn("logged in to everything", status["message"])
+            # One that hangs (waiting for input, say) can be stopped from OWL.
+            client.put(f"{API}/login/settings", json={"script": str(script), "command": "sleep 60"})
+            client.post(f"{API}/login", json={})
+            self.assertTrue(client.get(f"{API}/login").json()["running"])
+            self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 200)
+            stopped = client.get(f"{API}/login").json()
+            self.assertEqual((stopped["state"], stopped["running"]), ("stopped", False))
+            self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 409)
 
 
 if __name__ == "__main__":
