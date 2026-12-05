@@ -336,3 +336,8 @@ details.card > summary{cursor:pointer}
 .nowrap{white-space:nowrap}
 #search-results{display:flex;flex-direction:column;gap:18px}
 .toolbar .select-label select{max-width:260px}
+.sync-numbers{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.sync-numbers div{display:flex;flex-direction:column;gap:4px}
+.sync-numbers span{font-size:13px;color:var(--muted)}
+.sync-numbers strong{font-size:24px;font-weight:700}
+.sync-numbers small{font-size:14px;color:var(--muted);font-weight:500}

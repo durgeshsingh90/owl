@@ -172,6 +172,7 @@
         <div class="tile"><span>Time to sync all</span><strong class="num">${esc(longDuration(timeAll))}</strong><small>${esc(timeNote)}</small></div>
         <a class="tile link" href="#/changes"><span>New changes</span><strong class="num${t.new ? " accent" : ""}">${number(t.new)}</strong><small>${t.new ? `in ${plural(t.new_accounts, "account")} · see Changes` : "nothing new since you last looked"}</small></a>
       </section>
+      ${syncStrip(sync)}
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
         <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Saved to the list with <code class="mono">aws_inventory.py add</code>; the account number is read from the profile. It is synced the first time you press Sync.</p></div>
@@ -197,7 +198,7 @@
             <td class="nowrap">${loginCell(a)}</td>
             <td class="nowrap"><span class="num">${esc(when(a.last_sync))}</span><br><small class="muted">${esc(ago(a.last_sync))}</small></td>
             <td>${status(a)}</td>
-            <td class="right num" title="${number(a.commands_full_sweep)} on a full sweep, plus detail calls per resource">${number(a.commands)}</td>
+            <td class="right num nowrap" title="${number(a.commands_full_sweep)} on a full sweep, plus detail calls per resource">${a.syncing && a.syncing.total ? `<strong class="accent">${number(a.syncing.done)}</strong> / ${number(a.syncing.total)}` : number(a.commands)}</td>
             <td class="right num">${esc(longDuration(a.average_seconds))}</td>
             <td>${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : `<span class="muted">—</span>`}</td>
             <td class="right"><button class="button small" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></td>
@@ -255,6 +256,24 @@
 
   const LOCK_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>`;
   const roughly = seconds => seconds < 90 ? `${Math.round(seconds)} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
+
+  // While a sync runs: how many list commands ran of the total, the resources saved, accounts done, ETA.
+  function syncStrip(sync) {
+    if (!sync.running) return "";
+    const L = sync.list || {}, S = sync.save || {}, A = sync.accounts || {};
+    const share = L.total ? Math.min(1, (L.done || 0) / L.total) : 0;
+    return `<section class="card sync-strip">
+      <div class="card-head"><h2>Syncing</h2><a href="#/sync">Progress and output ›</a></div>
+      <div class="sync-numbers">
+        <div><span>Commands run</span><strong class="num">${number(L.done)} <small>/ ${number(L.total)}</small></strong></div>
+        <div><span>Resources saved</span><strong class="num">${number(S.done)} <small>/ ${S.estimated ? "~" : ""}${number(S.total)}</small></strong></div>
+        <div><span>Accounts done</span><strong class="num">${number(A.done)} <small>/ ${number(A.total)}</small></strong></div>
+        <div><span>Time left</span><strong class="num">${sync.phase === "sync" && sync.eta != null ? esc(longDuration(sync.eta)) : "—"}</strong></div>
+      </div>
+      <div class="bar" role="progressbar" aria-label="Commands run" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share * 100)}"><span style="width:${(share * 100).toFixed(1)}%"></span></div>
+      <small class="muted">${esc(PHASES[sync.phase] || sync.phase || "")} · ${Math.floor(share * 100)}% of the list commands</small>
+    </section>`;
+  }
 
   function loginStrip(data) {
     const login = data.login, need = data.totals.needs_login;
@@ -961,7 +980,7 @@
           ${stopping ? " Finished accounts are kept; accounts in progress stop now and keep their finished regions. If it does not stop within a minute, Quit at once ends it." : ""}</p></div>
         <div class="actions"><button class="button ${stopping ? "danger" : ""}" type="button" id="stop-sync">${stopping ? "Quit at once" : "Stop"}</button></div></header>
       <section class="card bars">
-        ${bar("List", L.done || 0, L.total || 0, `${number(L.done)}/${number(L.total)} ${pct(L.done, L.total)} · ETA ${L.total ? eta(L.eta) : "—"}`)}
+        ${bar("Commands run", L.done || 0, L.total || 0, `${number(L.done)}/${number(L.total)} ${pct(L.done, L.total)} · ETA ${L.total ? eta(L.eta) : "—"}`)}
         ${bar("Save", S.done || 0, S.total || 0, `${number(S.done)}/${S.estimated ? "~" : ""}${number(S.total)} ${pct(S.done, S.total)} · ETA ${S.total ? eta(S.eta) : "—"}`)}
         ${D || s.phase === "database" ? bar("Database", (D || {}).done || 0, (D || {}).total || 0, `${number((D || {}).done)}/${number((D || {}).total)} · accounts ${number((D || {}).accounts_done)}/${number((D || {}).accounts)} · ETA ${eta((D || {}).eta)}`) : ""}
       </section>
@@ -982,7 +1001,7 @@
     return `<section class="card">
       <div class="card-head"><h2>${plural(rows.length, "account")} syncing at the same time</h2>
         <span class="muted">in parallel, sharing the ${W.limit ? number(W.limit) + " " : ""}AWS workers; the bars above add them all up</span></div>
-      <div class="table-box"><table><thead><tr><th>Account</th><th>List commands</th><th>Resources saved</th><th>Running for</th></tr></thead><tbody>
+      <div class="table-box"><table><thead><tr><th>Account</th><th>Commands run</th><th>Resources saved</th><th>Running for</th></tr></thead><tbody>
         ${rows.map(c => `<tr>
           <td><a href="#/accounts/${encodeURIComponent(c.profile)}"><strong>${esc(c.profile)}</strong></a></td>
           <td>${c.total ? `<div class="mini-bar" role="progressbar" aria-label="${esc(c.profile)} list commands" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(1, c.done / c.total) * 100)}"><span style="width:${(Math.min(1, c.done / c.total) * 100).toFixed(1)}%"></span></div>
