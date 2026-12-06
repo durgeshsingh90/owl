@@ -408,6 +408,34 @@ class LoginRun(BaseModel):
     profiles: list[str] = []  # empty: every maintained account
 
 
+class LoginCheck(BaseModel):
+    profiles: list[str] = Field(min_length=1, max_length=50)
+
+
+def signed_in(profile):
+    """True when the profile has a live session: the same aws sts get-caller-identity the login ends with."""
+    env = {k: v for k, v in os.environ.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
+    try:
+        done = subprocess.run(f"aws sts get-caller-identity --profile {profile} --no-verify-ssl", shell=True, env=env,
+                              capture_output=True, timeout=40)
+        return done.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@router.post("/login/check")
+def check_login(body: LoginCheck):
+    """Which of the profiles are already signed in, so only the others need the login window."""
+    _, remembered = inv.saved()
+    bad = [p for p in body.profiles if p not in remembered or not PROFILE.fullmatch(p)]
+    if bad:
+        raise HTTPException(404, f"Not a saved profile: {', '.join(bad)}.")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, len(body.profiles))) as pool:
+        results = list(pool.map(signed_in, body.profiles))
+    return {"profiles": dict(zip(body.profiles, results))}
+
+
 @router.post("/login")
 def start_login(body: LoginRun | None = None):
     """Logs in to the accounts once (all maintained ones, or the profiles given): OWL's built-in login, or the

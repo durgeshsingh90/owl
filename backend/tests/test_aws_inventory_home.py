@@ -268,6 +268,18 @@ class HomeScreensTest(unittest.TestCase):
         self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "failed"})
         self.assertIn("b-prod", status["message"])
 
+    def test_check_says_who_is_already_signed_in(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "aws"
+        fake.write_text('#!/bin/sh\ncase "$*" in *sts\\ get-caller-identity*b-prod*) exit 255;; esac\nexit 0\n')
+        fake.chmod(0o755)
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}}})
+        with patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+            r = client.post(f"{API}/login/check", json={"profiles": ["a-dev", "b-prod"]})
+            self.assertEqual(r.json()["profiles"], {"a-dev": True, "b-prod": False})
+            self.assertEqual(client.post(f"{API}/login/check", json={"profiles": ["nope"]}).status_code, 404)
+
     def test_built_in_login_finds_a_profile_by_number_or_name(self):
         config = self.root / "cfg"
         config.write_text(f"[profile mc-x-dev]\nsso_account_id = {NONP}\n")

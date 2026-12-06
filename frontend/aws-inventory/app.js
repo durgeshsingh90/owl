@@ -175,7 +175,7 @@
       ${syncStrip(sync)}
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
-        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added, you sign in, and then it is synced.</p></div>
+        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added; accounts not signed in yet are signed in, then synced.</p></div>
         <form id="lookup-form" class="form-grid three">
           <label class="wide">Account number or name<input name="q" required placeholder="123456789012 or mc-secureaccess-prod" autocomplete="off" class="mono"></label>
           <div class="wide" id="lookup-result" aria-live="polite"></div>
@@ -240,15 +240,22 @@
       try {
         const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: []});
         if (r.added.length) {
-          // Signing in comes first: the sync needs a live session for each account.
-          addButton.textContent = "Signing in… finish it in the login window";
+          // Signing in comes first, but only for accounts that are not signed in already.
           try {
-            await send("/login", "POST", {profiles: r.added});
-            let status;
-            do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
-            const ok = r.added.filter(p => ((status.profiles || {})[p] || {}).status === "ok");
+            addButton.textContent = "Checking who is signed in…";
+            const have = (await send("/login/check", "POST", {profiles: r.added})).profiles;
+            const todo = r.added.filter(p => !have[p]);
+            let ok = r.added.filter(p => have[p]);
+            if (todo.length) {
+              addButton.textContent = `Signing in ${plural(todo.length, "account")}… finish it in the login window`;
+              await send("/login", "POST", {profiles: todo});
+              let status;
+              do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
+              ok = ok.concat(todo.filter(p => ((status.profiles || {})[p] || {}).status === "ok"));
+              const bad = todo.filter(p => !ok.includes(p));
+              if (bad.length) r.failed.push({profile: bad.join(", "), error: status.message || "login did not succeed"});
+            }
             if (ok.length) { await send("/sync", "POST", {profiles: ok}); location.hash = "#/sync"; return; }
-            r.failed.push({profile: r.added.join(", "), error: status.message || "login did not succeed"});
           } catch (e) { r.failed.push({profile: r.added.join(", "), error: e.message}); }
         }
         await homePage();
