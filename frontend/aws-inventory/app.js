@@ -1731,12 +1731,6 @@
       </div>
       <section class="card"><h2>Log in to all</h2>
         <p class="muted" style="margin:0">Built in: OWL logs in to every account it maintains, the way your aws_login.py does. For each one it finds the profile in your AWS config file by account number, clears old credentials from the environment, then runs <code class="mono">aws sso login --profile …</code> and <code class="mono">aws sts get-caller-identity --profile …</code> (both with <code class="mono">--no-verify-ssl</code>). On Windows it opens in its own window and your browser opens for each SSO sign-in. Each account shows as logged in once it gets through.</p>
-        <details${login.settings.script ? " open" : ""}><summary class="muted" style="cursor:pointer">Use my own script instead</summary>
-        <form class="form-grid three" id="login-form" style="margin-top:12px">
-          <label class="wide">Path of your script <small class="muted">leave empty to use the built-in login</small><input name="script" value="${esc(login.settings.script || "")}" placeholder="C:\\Users\\you\\tools\\aws_login.py"></label>
-          <label class="wide">Command <small class="muted">optional: what you type in the command prompt, run from the script's folder</small><input name="command" class="mono" value="${esc(login.settings.command || "")}" placeholder="${esc(login.settings.default_command || "python aws_login.py")}"></label>
-          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status"></span></div>
-        </form></details>
         <p id="login-last" class="muted" role="status" style="margin:0">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.state)}${login.message ? ` · ${esc(login.message)}` : ""}` : "Not run yet."}</p>
       </section>
       <form class="settings" id="settings-form">
@@ -1754,18 +1748,6 @@
           <p class="muted" style="margin:0;font-size:13px">Change these in aws_compare.json and aws_project.json.</p>
         </section>
       </div>`;
-    $("#login-form").addEventListener("submit", async event => {
-      event.preventDefault();
-      const f = event.target, box = $("#login-message");
-      try {
-        await send("/login/settings", "PUT", {script: f.script.value.trim(), command: f.command.value.trim()});
-        box.className = "muted";
-        box.textContent = "Saved.";
-      } catch (e) {
-        box.className = "error-text";
-        box.textContent = e.message;
-      }
-    });
     const form = $("#settings-form"), save = $("#save-settings"), message = $("#settings-message");
     const read = el => {
       const kind = el.closest("[data-kind]").dataset.kind;

@@ -191,41 +191,22 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(gone.status_code, 200, gone.text)
             self.assertNotIn("payments-nonp", json.loads((self.root / "aws_accounts.json").read_text())["accounts"])
 
-    def test_log_in_to_all_runs_the_script_like_a_command_prompt(self):
-        script = self.root / "tools" / "aws_login.py"
-        script.parent.mkdir()
-        script.write_text(LOGIN_SCRIPT)
-        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}, "off": {"enabled": False}}})
-
-        def run(client):
+    def test_a_login_can_be_stopped_and_an_old_script_setting_is_ignored(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "aws"
+        fake.write_text("#!/bin/sh\nsleep 30\n")
+        fake.chmod(0o755)
+        config = self.root / "aws-config"
+        config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n")
+        script = self.root / "aws_login.py"
+        script.write_text("raise SystemExit('the old script must not run')\n")
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}}})
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+            client.put(f"{API}/login/settings", json={"script": str(script)})
             started = client.post(f"{API}/login", json={}).json()
-            for _ in range(100):
-                status = client.get(f"{API}/login").json()
-                if status.get("state") != "running":
-                    return started, status
-                time.sleep(0.1)
-            self.fail("the login did not end")
-
-        with TestClient(app) as client:
-            self.assertEqual(client.put(f"{API}/login/settings", json={"script": str(self.root / "nope.py")}).status_code, 400)
-            saved = client.put(f"{API}/login/settings", json={"script": str(script)}).json()
-            self.assertEqual(saved["settings"]["default_command"], f'python3 "{script.resolve()}"')
-            started, status = run(client)
-            self.assertEqual(started["profiles"], ["a-dev", "b-prod"])
-            self.assertEqual(status["state"], "done")
-            self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "ok"})
-            self.assertEqual((script.parent / "ran.txt").read_text(), str(script.parent.resolve()))
-            home = {r["profile"]: r for r in client.get(f"{API}/home").json()["accounts"]}
-            self.assertEqual(home["a-dev"]["login"]["status"], "ok")
-            # A failing run: exit code 1, its last line as the message.
-            client.put(f"{API}/login/settings", json={"script": str(script), "command": f'FAIL_LOGIN=1 python3 "{script}"'})
-            _, status = run(client)
-            self.assertEqual(status["state"], "failed")
-            self.assertEqual(status["profiles"]["a-dev"]["status"], "failed")
-            self.assertIn("logged in to everything", status["message"])
-            # One that hangs (waiting for input, say) can be stopped from OWL.
-            client.put(f"{API}/login/settings", json={"script": str(script), "command": "sleep 60"})
-            client.post(f"{API}/login", json={})
+            self.assertIn("aws_login.py", started["command"])  # OWL's own app/aws_login.py, not the saved script
+            self.assertNotIn(str(script), started["command"])
             self.assertTrue(client.get(f"{API}/login").json()["running"])
             self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 200)
             stopped = client.get(f"{API}/login").json()

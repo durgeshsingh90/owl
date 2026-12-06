@@ -438,11 +438,8 @@ def check_login(body: LoginCheck):
 
 @router.post("/login")
 def start_login(body: LoginRun | None = None):
-    """Logs in to the accounts once (all maintained ones, or the profiles given): OWL's built-in login, or the
-    user's own script when Settings names one."""
-    state = ui()
-    script = state["login"].get("script")
-    custom = bool(script and Path(script).is_file())
+    """Logs in to the accounts once (all maintained ones, or the profiles given) with OWL's built-in login.
+    A script path saved in Settings by an older version is ignored."""
     if login_status().get("running"):
         raise HTTPException(409, "Log in to all is already running.")
     _, remembered = inv.saved()
@@ -454,13 +451,8 @@ def start_login(body: LoginRun | None = None):
         profiles = list(body.profiles)
     if not profiles:
         raise HTTPException(400, "There are no accounts to log in to yet. Add an account first.")
-    if custom:
-        command = state["login"].get("command") or default_command(script)
-        cwd = str(Path(script).parent)
-        title = "aws_login.py"
-    else:
-        command, cwd, title = builtin_command(profiles), str(Path.home()), "AWS login"
-        result_path().unlink(missing_ok=True)
+    command, cwd, title = builtin_command(profiles), str(Path.home()), "AWS login"
+    result_path().unlink(missing_ok=True)
     log_file = login_status_path().with_name("login.log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
@@ -488,7 +480,7 @@ def start_login(body: LoginRun | None = None):
             out.close()
     LOGIN["process"] = process
     write_login({"state": "running", "pid": process.pid, "started": inv.now_iso(), "t0": time.time(), "command": command,
-                 "builtin": not custom, "profiles": {p: {"status": "logging in"} for p in profiles}})
+                 "builtin": True, "profiles": {p: {"status": "logging in"} for p in profiles}})
     return {"ok": True, "pid": process.pid, "command": command, "profiles": profiles}
 
 
