@@ -240,23 +240,9 @@
       try {
         const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: []});
         if (r.added.length) {
-          // Signing in comes first, but only for accounts that are not signed in already.
-          try {
-            addButton.textContent = "Checking who is signed in…";
-            const have = (await send("/login/check", "POST", {profiles: r.added})).profiles;
-            const todo = r.added.filter(p => !have[p]);
-            let ok = r.added.filter(p => have[p]);
-            if (todo.length) {
-              addButton.textContent = `Signing in ${plural(todo.length, "account")}… finish it in the login window`;
-              await send("/login", "POST", {profiles: todo});
-              let status;
-              do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
-              ok = ok.concat(todo.filter(p => ((status.profiles || {})[p] || {}).status === "ok"));
-              const bad = todo.filter(p => !ok.includes(p));
-              if (bad.length) r.failed.push({profile: bad.join(", "), error: status.message || "login did not succeed"});
-            }
-            if (ok.length) { await send("/sync", "POST", {profiles: ok}); location.hash = "#/sync"; return; }
-          } catch (e) { r.failed.push({profile: r.added.join(", "), error: e.message}); }
+          const out = await signIn(r.added, t => { addButton.textContent = t; });
+          if (out.failed.length) r.failed.push({profile: out.failed.join(", "), error: out.message || "login did not succeed"});
+          if (out.ok.length) { await send("/sync", "POST", {profiles: out.ok}); location.hash = "#/sync"; return; }
         }
         await homePage();
         message($("#home-message"), `Added ${plural(r.added.length, "account")}${r.added.length ? ": " + r.added.join(", ") : ""}.${r.failed.length ? " Not completed: " + r.failed.map(x => `${x.profile} (${x.error})`).join("; ") + "." : " Press Sync to download them."}`, Boolean(r.failed.length));
@@ -274,10 +260,29 @@
         await homePage();
       } catch (e) { message(box, e.message, true); }
     }));
+    // Checks every profile first; only the ones that are not signed in get the login window. Resolves when it ends.
+    const signIn = async (profiles, say) => {
+      say(`Checking ${plural(profiles.length, "account")}…`);
+      const have = (await send("/login/check", "POST", {profiles})).profiles;
+      const todo = profiles.filter(p => !have[p]);
+      let ok = profiles.filter(p => have[p]), message = "";
+      if (todo.length) {
+        say(`Signing in ${plural(todo.length, "account")}… finish it in the login window`);
+        await send("/login", "POST", {profiles: todo});
+        let status;
+        do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
+        ok = ok.concat(todo.filter(p => ((status.profiles || {})[p] || {}).status === "ok"));
+        message = status.message || "";
+      }
+      return {ok, failed: profiles.filter(p => !ok.includes(p)), message};
+    };
     const startSync = async (profiles, button) => {
       busy(button, "Starting…");
       try {
-        await send("/sync", "POST", {profiles});
+        const names = profiles.length ? profiles : enabled.map(a => a.profile);
+        const out = await signIn(names, t => { button.textContent = t; });
+        if (!out.ok.length) throw new Error(`Nothing is signed in${out.message ? ": " + out.message : ""}. Try again.`);
+        await send("/sync", "POST", {profiles: out.ok.length === enabled.length && !profiles.length ? [] : out.ok});
         location.hash = "#/sync";
       } catch (e) {
         message(box, e.message, true);
