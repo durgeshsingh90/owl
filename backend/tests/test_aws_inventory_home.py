@@ -261,6 +261,7 @@ class HomeScreensTest(unittest.TestCase):
         with patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
             r = client.post(f"{API}/login/check", json={"profiles": ["a-dev", "b-prod"]})
             self.assertEqual(r.json()["profiles"], {"a-dev": True, "b-prod": False})
+            self.assertIn("b-prod", r.json()["errors"])
             self.assertEqual(client.post(f"{API}/login/check", json={"profiles": ["nope"]}).status_code, 404)
 
     def test_built_in_login_finds_a_profile_by_number_or_name(self):

@@ -274,8 +274,8 @@
       const rows = Object.fromEntries(profiles.map(p => [p, "Checking…"]));
       steps(rows, "Checking who is signed in", "");
       say("Checking…");
-      const have = (await send("/login/check", "POST", {profiles})).profiles;
-      profiles.forEach(p => { rows[p] = have[p] ? "Signed in already" : "Needs login"; });
+      const first = await send("/login/check", "POST", {profiles}), have = first.profiles;
+      profiles.forEach(p => { rows[p] = have[p] ? "Signed in already" : `Needs login${first.errors[p] ? " · " + first.errors[p] : ""}`; });
       const todo = profiles.filter(p => !have[p]);
       let message = "";
       if (todo.length) {
@@ -291,8 +291,8 @@
         } while (status.running);
         message = status.message || "";
         // The browser approval can land after the script gave up, so the session itself decides, not the script's exit.
-        const now = (await send("/login/check", "POST", {profiles: todo})).profiles;
-        todo.forEach(p => { rows[p] = now[p] ? "Logged in" : "Could not log in"; });
+        const after = await send("/login/check", "POST", {profiles: todo}), now = after.profiles;
+        todo.forEach(p => { rows[p] = now[p] ? "Logged in" : `Could not log in · ${after.errors[p] || ""}`; });
         if (todo.some(p => !now[p])) message = [message, ...(status.log || []).slice(-3)].filter(Boolean).join(" · ");
       }
       const ok = profiles.filter(p => rows[p].startsWith("Signed in") || rows[p].startsWith("Logged in"));

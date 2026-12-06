@@ -421,19 +421,25 @@ class LoginCheck(BaseModel):
 
 
 def signed_in(profile):
-    """True when the profile has a live session: the same aws sts get-caller-identity the login ends with."""
+    """(True, "") when the profile has a live session: the same aws sts get-caller-identity the login ends with;
+    otherwise (False, the last line the command said, or why it could not run)."""
     env = {k: v for k, v in os.environ.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
     try:
         done = subprocess.run(f"aws sts get-caller-identity --profile {profile} --no-verify-ssl", shell=True, env=env,
                               capture_output=True, timeout=40, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return done.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    except subprocess.TimeoutExpired:
+        return False, "no answer from AWS within 40 seconds"
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)[:200]
+    if done.returncode == 0:
+        return True, ""
+    said = (done.stderr or done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+    return False, (said[-1][:240] if said else f"aws exited with code {done.returncode}")
 
 
 @router.post("/login/check")
 def check_login(body: LoginCheck):
-    """Which of the profiles are already signed in, so only the others need the login window."""
+    """Which of the profiles are already signed in, so only the others need the login; why not, for the others."""
     _, remembered = inv.saved()
     bad = [p for p in body.profiles if p not in remembered or not PROFILE.fullmatch(p)]
     if bad:
@@ -441,7 +447,8 @@ def check_login(body: LoginCheck):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=min(8, len(body.profiles))) as pool:
         results = list(pool.map(signed_in, body.profiles))
-    return {"profiles": dict(zip(body.profiles, results))}
+    return {"profiles": {p: r[0] for p, r in zip(body.profiles, results)},
+            "errors": {p: r[1] for p, r in zip(body.profiles, results) if not r[0]}}
 
 
 @router.post("/login")
