@@ -1,0 +1,116 @@
+"""Logs in to AWS accounts the way the user's own aws_login.py does, built into OWL.
+
+Same logic, same commands: find the profile of an account in ~/.aws/config (the section whose sso_account_id is
+the account number), drop old credentials and CA bundle from the environment, then run
+
+    aws sso login --profile <profile> --no-verify-ssl
+    aws sts get-caller-identity --profile <profile> --no-verify-ssl
+
+through the shell, in the window this script runs in. Nothing is asked: the accounts are on the command line.
+A profile name works as well as an account number.
+
+    python aws_login.py [--result result.json] ACCOUNT_OR_PROFILE [ACCOUNT_OR_PROFILE ...]
+
+It is standalone on purpose (standard library only), so it also runs by hand from a command prompt.
+Exit code 0 when every account logged in, 1 when one did not.
+"""
+import configparser
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+AWS_CONFIG = Path(os.environ.get("OWL_AWS_CONFIG") or os.environ.get("AWS_CONFIG_FILE") or Path.home() / ".aws" / "config")
+
+
+def find_profile(account_id):
+    """The profile whose sso_account_id is account_id; a profile name is taken as it is."""
+    config = configparser.RawConfigParser()
+    config.read(AWS_CONFIG)
+    for section in config.sections():
+        if section.startswith("profile "):
+            try:
+                if config.get(section, "sso_account_id") == account_id:
+                    return section.replace("profile ", "", 1)
+            except Exception:
+                pass
+    for section in config.sections():  # not a number found in the file: maybe it is a profile name
+        if section == f"profile {account_id}":
+            return account_id
+    return None
+
+
+def run(cmd):
+    print("\n" + "=" * 120)
+    print(cmd)
+    print("=" * 120)
+    result = subprocess.run(cmd, shell=True)
+    return result.returncode == 0
+
+
+def process_account(account_id):
+    print("\n")
+    print("#" * 120)
+    print(f"ACCOUNT: {account_id}")
+    print("#" * 120)
+
+    profile = find_profile(account_id)
+    if not profile:
+        print(f"Profile not found for account {account_id}")
+        return False, ""
+
+    print(f"Profile : {profile}")
+
+    # Prevent old credentials or CA bundle from interfering
+    os.environ.pop("AWS_ACCESS_KEY_ID", None)
+    os.environ.pop("AWS_SECRET_ACCESS_KEY", None)
+    os.environ.pop("AWS_SESSION_TOKEN", None)
+    os.environ.pop("AWS_CA_BUNDLE", None)
+
+    commands = [
+        f"aws sso login --profile {profile} --no-verify-ssl",
+        f"aws sts get-caller-identity --profile {profile} --no-verify-ssl",
+    ]
+
+    for cmd in commands:
+        success = run(cmd)
+
+        if not success:
+            print(f"\nFAILED: {cmd}")
+            return False, profile
+
+    print(f"\nSUCCESS: {account_id}")
+    return True, profile
+
+
+def main(argv):
+    result_file = None
+    if "--result" in argv:
+        i = argv.index("--result")
+        result_file = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    accounts = [a.strip() for a in argv if a.strip()]
+    if not accounts:
+        print("Give account numbers or profile names.")
+        return 1
+    print(f"Logging in to {len(accounts)} account{'s' if len(accounts) != 1 else ''}:")
+    for acc in accounts:
+        print(acc)
+    results = {}
+    for account_id in accounts:
+        try:
+            ok, profile = process_account(account_id)
+        except Exception as ex:
+            print(ex)
+            ok, profile = False, ""
+        results[account_id] = {"profile": profile, "ok": ok}
+        if result_file:  # written as it goes, so OWL can show who is done while the rest still run
+            Path(result_file).write_text(json.dumps(results), encoding="utf-8")
+    failed = [a for a, r in results.items() if not r["ok"]]
+    print("\nDone" if not failed else f"\nDone, but {len(failed)} did not log in: {', '.join(failed)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

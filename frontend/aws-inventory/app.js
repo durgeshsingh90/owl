@@ -175,15 +175,23 @@
       ${syncStrip(sync)}
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
-        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Saved to the list with <code class="mono">aws_inventory.py add</code>; the account number is read from the profile. It is synced the first time you press Sync.</p></div>
+        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added. They are synced the first time you press Sync.</p></div>
+        <form id="lookup-form" class="form-grid three">
+          <label class="wide">Account number or name<input name="q" required placeholder="123456789012 or mc-secureaccess-prod" autocomplete="off" class="mono"></label>
+          <label class="wide">Regions <small class="muted">comma-separated; empty: the settings' regions; all: every enabled region</small><input name="regions" placeholder="us-east-1, us-east-2"></label>
+          <div class="wide" id="lookup-result" aria-live="polite"></div>
+          <div class="actions wide"><button class="button primary" type="submit" id="lookup-add" disabled>Add the accounts</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
+        </form>
+        <p id="lookup-error" class="error" hidden></p>
+        <details class="manual"><summary>Not in the AWS config file? Add a profile by hand</summary>
         <form id="add-form" class="form-grid three">
           <label>AWS CLI profile<input name="profile" required placeholder="SSO profile name" autocomplete="off"></label>
           <label>Display name <small class="muted">optional</small><input name="name" placeholder="e.g. payments-stage" autocomplete="off"></label>
           <label>Environment<select name="env"><option value="">From the profile name</option>${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
           <label class="wide">Regions <small class="muted">comma-separated; empty: the settings' regions; all: every enabled region</small><input name="regions" placeholder="us-east-1, us-east-2"></label>
-          <div class="actions wide"><button class="button primary" type="submit" id="add-save">Save account</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
+          <div class="actions wide"><button class="button primary" type="submit" id="add-save">Save account</button></div>
         </form>
-        <p id="add-error" class="error" hidden></p>
+        <p id="add-error" class="error" hidden></p></details>
       </section>
       <section class="card flush">
         <div class="card-head pad"><h2>All accounts</h2>
@@ -211,7 +219,45 @@
     const box = $("#home-message");
     view.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => { homeFilter = b.dataset.filter; homePage().catch(failed); }));
     const card = $("#add-card"), form = $("#add-form");
-    $("#add-toggle").addEventListener("click", () => { card.hidden = !card.hidden; if (!card.hidden) form.profile.focus(); });
+    const lookup = $("#lookup-form"), found = $("#lookup-result"), addButton = $("#lookup-add");
+    let looked = null, lookTimer = null;
+    const showFound = r => {
+      looked = r;
+      if (!r.query) { found.innerHTML = ""; addButton.disabled = true; return; }
+      if (!r.config_found) { found.innerHTML = `<p class="error">There is no AWS config file at <code class="mono">${esc(r.config)}</code>.</p>`; addButton.disabled = true; return; }
+      if (!r.found) { found.innerHTML = `<p class="muted">Nothing in <code class="mono">${esc(r.config)}</code> matches “${esc(r.query)}”.</p>`; addButton.disabled = true; return; }
+      const todo = r.members.filter(m => !m.in_inventory).length;
+      found.innerHTML = `<div class="found-box"><p><strong>${esc(r.base)}</strong> · ${plural(r.members.length, "environment")} found</p>
+        <table class="found"><tbody>${r.members.map(m => `<tr class="${m.profile === r.matched ? "match" : ""}"><td class="mono">${esc(m.profile)}</td>
+          <td><span class="env-pill env-${esc(m.env || "none")}">${esc(m.env_word || "—")}</span></td>
+          <td class="mono">${esc(m.account_id || "number read on first login")}</td>
+          <td>${m.in_inventory ? `<span class="chip ok">Already added</span>` : `<span class="chip warn">Will be added</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+      addButton.disabled = !todo;
+      addButton.textContent = todo ? `Add ${plural(todo, "account")}` : "All of them are added";
+    };
+    const look = async () => {
+      const q = lookup.q.value.trim();
+      if (!q) { showFound({query: ""}); return; }
+      try { const r = await get(`/config/resolve?q=${encodeURIComponent(q)}`); if (lookup.q.value.trim() === q) showFound(r); }
+      catch (e) { found.innerHTML = `<p class="error">${esc(e.message)}</p>`; addButton.disabled = true; }
+    };
+    lookup.q.addEventListener("input", () => { clearTimeout(lookTimer); lookTimer = setTimeout(look, 300); });
+    lookup.addEventListener("submit", async event => {
+      event.preventDefault();
+      const error = $("#lookup-error");
+      error.hidden = true;
+      busy(addButton, "Adding…");
+      try {
+        const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: words(lookup.regions.value)});
+        await homePage();
+        message($("#home-message"), `Added ${plural(r.added.length, "account")}${r.added.length ? ": " + r.added.join(", ") : ""}.${r.failed.length ? " Could not add " + r.failed.map(x => `${x.profile} (${x.error})`).join("; ") + "." : " Press Sync to download them."}`, Boolean(r.failed.length));
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+        idleButton(addButton);
+      }
+    });
+    $("#add-toggle").addEventListener("click", () => { card.hidden = !card.hidden; if (!card.hidden) lookup.q.focus(); });
     $("#add-cancel").addEventListener("click", () => { card.hidden = true; });
     form.addEventListener("submit", async event => {
       event.preventDefault();
@@ -277,12 +323,8 @@
 
   function loginStrip(data) {
     const login = data.login, need = data.totals.needs_login;
-    if (!login.configured) {
-      return `<section class="strip">${LOCK_ICON}<div><strong>Log in to all from here.</strong> Point OWL at your aws_login.py once; Log in to all then runs it just as you do from a command prompt.</div>
-        <form id="login-path" class="inline-form"><label><span class="sr">Path of aws_login.py</span><input name="script" placeholder="/Users/you/tools/aws_login.py" required></label><button class="button small" type="submit">Save</button></form></section>`;
-    }
     if (login.running) {
-      return `<section class="strip run">${LOCK_ICON}<div><strong>aws_login.py is running</strong> in its own command prompt window titled “OWL - aws_login.py” (check the taskbar); answer anything it asks there. This page updates when it ends.</div><button class="button small" type="button" id="login-stop">Stop</button></section>`;
+      return `<section class="strip run">${LOCK_ICON}<div><strong>The AWS login is running</strong> in its own command prompt window titled “OWL - AWS login” (check the taskbar); your browser opens for each account to sign in with SSO. This page updates when it ends.</div><button class="button small" type="button" id="login-stop">Stop</button></section>`;
     }
     if (login.state === "failed" || login.state === "ended" || login.state === "stopped") {
       return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not finish cleanly</strong> (${esc(when(login.finished))})${login.message ? `: ${esc(login.message)}` : "."}</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
@@ -295,12 +337,6 @@
 
   function wireLogin(data, box) {
     const start = async button => {
-      if (!data.login.configured) {
-        const field = $("#login-path input");
-        if (field) field.focus();
-        message(box, "Set the path of your aws_login.py first, in the strip below.", true);
-        return;
-      }
       busy(button, "Starting…");
       try {
         await send("/login", "POST", {});
@@ -318,15 +354,6 @@
       catch (e) { message(box, e.message, true); idleButton(stop); }
     });
     view.querySelectorAll("[data-login-again]").forEach(b => b.addEventListener("click", () => start(b)));
-    const pathForm = $("#login-path");
-    if (pathForm) pathForm.addEventListener("submit", async event => {
-      event.preventDefault();
-      try {
-        await send("/login/settings", "PUT", {script: pathForm.script.value.trim(), command: ""});
-        await homePage();
-        message($("#home-message"), "Saved. Log in to all now runs it, as from a command prompt.");
-      } catch (e) { message(box, e.message, true); }
-    });
   }
 
   // The rail's "N new" next to Changes, and the last full sync at its foot.
@@ -1705,13 +1732,14 @@
         </section>
       </div>
       <section class="card"><h2>Log in to all</h2>
-        <p class="muted" style="margin:0">Runs your aws_login.py once, from its own folder, the way you run it from a command prompt. On Windows it opens in its own window, so anything it prints or asks shows there.
-          When it ends without an error, every account counts as logged in at that time.</p>
-        <form class="form-grid three" id="login-form">
-          <label class="wide">Path of aws_login.py<input name="script" value="${esc(login.settings.script || "")}" placeholder="C:\\Users\\you\\tools\\aws_login.py"></label>
+        <p class="muted" style="margin:0">Built in: OWL logs in to every account it maintains, the way your aws_login.py does. For each one it finds the profile in your AWS config file by account number, clears old credentials from the environment, then runs <code class="mono">aws sso login --profile …</code> and <code class="mono">aws sts get-caller-identity --profile …</code> (both with <code class="mono">--no-verify-ssl</code>). On Windows it opens in its own window and your browser opens for each SSO sign-in. Each account shows as logged in once it gets through.</p>
+        <details${login.settings.script ? " open" : ""}><summary class="muted" style="cursor:pointer">Use my own script instead</summary>
+        <form class="form-grid three" id="login-form" style="margin-top:12px">
+          <label class="wide">Path of your script <small class="muted">leave empty to use the built-in login</small><input name="script" value="${esc(login.settings.script || "")}" placeholder="C:\\Users\\you\\tools\\aws_login.py"></label>
           <label class="wide">Command <small class="muted">optional: what you type in the command prompt, run from the script's folder</small><input name="command" class="mono" value="${esc(login.settings.command || "")}" placeholder="${esc(login.settings.default_command || "python aws_login.py")}"></label>
-          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.state)}${login.message ? ` · ${esc(login.message)}` : ""}` : ""}</span></div>
-        </form>
+          <div class="actions wide"><button class="button" type="submit">Save</button><span id="login-message" class="muted" role="status"></span></div>
+        </form></details>
+        <p id="login-last" class="muted" role="status" style="margin:0">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.state)}${login.message ? ` · ${esc(login.message)}` : ""}` : "Not run yet."}</p>
       </section>
       <form class="settings" id="settings-form">
         ${SETTING_GROUPS.map(([title, fields]) => `<section class="card"><h2>${esc(title)}</h2>${fields.map(field).join("")}</section>`).join("")}

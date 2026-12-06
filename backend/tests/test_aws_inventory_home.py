@@ -15,6 +15,7 @@ from main import app
 
 from tests.test_aws_inventory import SCRIPTS, sg, write_account  # noqa: F401 — puts scripts/ on sys.path
 import aws_db  # noqa: E402
+from app import aws_login as aws_login_module  # noqa: E402
 import aws_inventory as inv  # noqa: E402
 
 API = "/api/aws-inventory"
@@ -206,7 +207,6 @@ class HomeScreensTest(unittest.TestCase):
             self.fail("the login did not end")
 
         with TestClient(app) as client:
-            self.assertEqual(client.post(f"{API}/login", json={}).status_code, 400)  # no script set yet
             self.assertEqual(client.put(f"{API}/login/settings", json={"script": str(self.root / "nope.py")}).status_code, 400)
             saved = client.put(f"{API}/login/settings", json={"script": str(script)}).json()
             self.assertEqual(saved["settings"]["default_command"], f'python3 "{script.resolve()}"')
@@ -231,6 +231,50 @@ class HomeScreensTest(unittest.TestCase):
             stopped = client.get(f"{API}/login").json()
             self.assertEqual((stopped["state"], stopped["running"]), ("stopped", False))
             self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 409)
+
+    def test_built_in_login_uses_the_users_logic(self):
+        """No script to point at: OWL logs in itself, with aws sso login then aws sts get-caller-identity, both
+        --no-verify-ssl, per profile found in ~/.aws/config by account number (or by name), old credentials dropped."""
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        record = self.root / "aws-calls.txt"
+        fake = bin_dir / "aws"
+        fake.write_text(f'#!/bin/sh\necho "$* | key=${{AWS_ACCESS_KEY_ID:-none}} ca=${{AWS_CA_BUNDLE:-none}}" >> "{record}"\n'
+                        'case "$*" in *b-prod*) exit 1;; esac\nexit 0\n')
+        fake.chmod(0o755)
+        config = self.root / "aws-config"
+        config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n\n[profile b-prod]\nsso_account_id = {PROD}\n")
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}}})
+        env = {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+               "AWS_ACCESS_KEY_ID": "OLD", "AWS_CA_BUNDLE": "/old/bundle.pem"}
+        with patch.dict(os.environ, env), TestClient(app) as client:
+            self.assertTrue(client.get(f"{API}/login").json()["settings"]["builtin"])
+            self.assertTrue(client.get(f"{API}/home").json()["login"]["configured"])
+            self.assertEqual(client.post(f"{API}/login", json={"profiles": ["nope"]}).status_code, 404)
+            started = client.post(f"{API}/login", json={}).json()
+            self.assertEqual(started["profiles"], ["a-dev", "b-prod"])
+            for _ in range(150):
+                status = client.get(f"{API}/login").json()
+                if status.get("state") != "running":
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("the login did not end")
+        calls = record.read_text().splitlines()
+        self.assertEqual(calls[0], "sso login --profile a-dev --no-verify-ssl | key=none ca=none")
+        self.assertEqual(calls[1], "sts get-caller-identity --profile a-dev --no-verify-ssl | key=none ca=none")
+        self.assertEqual(len(calls), 3)  # b-prod's sso login fails, so its identity check is not tried
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "failed"})
+        self.assertIn("b-prod", status["message"])
+
+    def test_built_in_login_finds_a_profile_by_number_or_name(self):
+        config = self.root / "cfg"
+        config.write_text(f"[profile mc-x-dev]\nsso_account_id = {NONP}\n")
+        with patch.object(aws_login_module, "AWS_CONFIG", config):
+            self.assertEqual(aws_login_module.find_profile(NONP), "mc-x-dev")
+            self.assertEqual(aws_login_module.find_profile("mc-x-dev"), "mc-x-dev")
+            self.assertIsNone(aws_login_module.find_profile("999999999999"))
 
 
 if __name__ == "__main__":

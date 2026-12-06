@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app import aws_config
 from app.api import aws_inventory as inv
 
 router = APIRouter(prefix="/api/aws-inventory")
@@ -174,7 +176,7 @@ def home():
         "sync": {"running": sync["running"], "phase": live.get("phase"), "accounts": live.get("accounts"),
                  "eta": live.get("eta"), "list": live.get("list"), "save": live.get("save"), "started": live.get("started"),
                  "elapsed": live.get("elapsed")},
-        "login": {"running": login.get("running", False), "configured": bool(state["login"].get("script")),
+        "login": {"running": login.get("running", False), "configured": True,
                   "script": state["login"].get("script", ""), "state": login.get("state"), "finished": login.get("finished"),
                   "message": login.get("message")},
     }
@@ -216,6 +218,49 @@ def add_account(body: NewAccount):
             "warning": line.split("WARNING", 1)[1].strip() if "WARNING" in line else None}
 
 
+def lookup_view(query):
+    """What ~/.aws/config says about an account number or name: every environment, and whether the inventory has each."""
+    found = aws_config.resolve(query)
+    _, remembered = inv.saved()
+    by_number = {e.get("account_id"): p for p, e in remembered.items() if e.get("account_id")}
+    for m in found["members"]:
+        profile = m["profile"] if m["profile"] in remembered else by_number.get(m["account_id"], "")
+        m["in_inventory"] = bool(profile)
+        m["inventory_profile"] = profile
+    return found
+
+
+@router.get("/config/resolve")
+def resolve_account(q: str = Query("", max_length=128)):
+    """An account number or a name (mc-secureaccess-prod, or just mc-secureaccess) -> all its environments."""
+    return lookup_view(q)
+
+
+class LookupAdd(BaseModel):
+    q: str = Field(min_length=1, max_length=128)
+    regions: list[str] = []
+
+
+@router.post("/accounts/lookup")
+def add_by_lookup(body: LookupAdd):
+    """Add every environment of an account found in ~/.aws/config that the inventory does not have yet.
+    Each one goes through the same add as before (aws_inventory.py add), so how accounts are fetched is unchanged."""
+    found = lookup_view(body.q)
+    if not found["found"]:
+        raise HTTPException(404, f"No profile in {found['config']} matches {body.q}." if found["config_found"]
+                            else f"There is no AWS config file at {found['config']}.")
+    added, failed = [], []
+    for m in found["members"]:
+        if m["in_inventory"]:
+            continue
+        try:
+            add_account(NewAccount(profile=m["profile"], env=m["env"], regions=body.regions))
+            added.append(m["profile"])
+        except HTTPException as error:
+            failed.append({"profile": m["profile"], "error": str(error.detail)})
+    return {"ok": not failed, "added": added, "failed": failed, **lookup_view(body.q)}
+
+
 class Meta(BaseModel):
     name: str = Field("", max_length=80)
     env: str = ""
@@ -246,12 +291,13 @@ def remove_account(name: str, confirm: str = ""):
 
 # ---------------------------------------------------------------------------- log in to all
 
-# Log in to all runs the user's aws_login.py exactly as they do from a command prompt: once, from its
-# own folder, with the python on their PATH. On Windows it opens in its own console window, so
-# anything it prints or asks for shows there; elsewhere its output goes to _owl/login.log. The script
-# itself logs in to the accounts; when it ends with exit code 0 every maintained account counts as
-# logged in at that time.
+# Log in to all runs OWL's own login (app/aws_login.py, the user's aws_login.py logic built in), or the user's
+# own script when one is set in Settings. It runs once, with the python OWL runs on. On Windows it opens in its
+# own console window, so anything it prints or asks for (the SSO page in the browser) shows there; elsewhere its
+# output goes to _owl/login.log. The built-in one writes who logged in as it goes (_owl/login-result.json);
+# with a custom script, exit code 0 means every maintained account is logged in at that time.
 LOGIN = {"process": None}
+BUILTIN_LOGIN = Path(__file__).resolve().parent.parent / "aws_login.py"
 
 
 def login_status_path():
@@ -268,6 +314,16 @@ def write_login(status):
 
 def default_command(script):
     return f'{"python" if os.name == "nt" else "python3"} "{script}"'
+
+
+def result_path():
+    return login_status_path().with_name("login-result.json")
+
+
+def builtin_command(profiles):
+    """python aws_login.py --result <file> profile ...: quoted the way the platform's shell wants."""
+    argv = [sys.executable, str(BUILTIN_LOGIN), "--result", str(result_path()), *profiles]
+    return subprocess.list2cmdline(argv) if os.name == "nt" else " ".join(shlex.quote(a) for a in argv)
 
 
 def login_status():
@@ -297,10 +353,23 @@ def log_tail():
 def finish_login(status, code):
     at = inv.now_iso()
     ok = code == 0
-    message = "" if ok else (log_tail() or f"aws_login.py ended with exit code {code}")
+    message = "" if ok else (log_tail() or f"The login ended with exit code {code}")
+    done = (inv.read_json(result_path(), {}) or {}) if status.get("builtin") else {}
+    profiles = {}
+    for p in status.get("profiles") or {}:
+        if p in done:  # the built-in login says for each account whether it got in
+            good = bool(done[p].get("ok"))
+            profiles[p] = {"status": "ok" if good else "failed", "at": at,
+                           "message": "" if good else "Did not log in; see the login window"}
+        else:
+            profiles[p] = {"status": "ok" if ok else "failed", "at": at, "message": message}
+    failed = [p for p, v in profiles.items() if v["status"] != "ok"]
+    ok = ok and not failed
+    if not ok and code == 0:
+        message = f"{len(failed)} did not log in: {', '.join(failed[:5])}"
     status.update(state="done" if ok else "failed", finished=at, code=code,
                   message=f"Finished in {round(time.time() - status.get('t0', time.time()))} s" if ok else message,
-                  profiles={p: {"status": "ok" if ok else "failed", "at": at, "message": message} for p in status.get("profiles") or {}})
+                  profiles=profiles)
     write_login(status)
     return status
 
@@ -312,7 +381,7 @@ class LoginSettings(BaseModel):
 
 def login_settings(state):
     script = state["login"].get("script", "")
-    return {"script": script, "command": state["login"].get("command", ""),
+    return {"script": script, "command": state["login"].get("command", ""), "builtin": True,
             "default_command": default_command(script) if script else ""}
 
 
@@ -335,18 +404,35 @@ def put_login_settings(body: LoginSettings):
     return get_login()
 
 
+class LoginRun(BaseModel):
+    profiles: list[str] = []  # empty: every maintained account
+
+
 @router.post("/login")
-def start_login():
-    """Runs aws_login.py the way it is run by hand (python aws_login.py, from its folder), once."""
+def start_login(body: LoginRun | None = None):
+    """Logs in to the accounts once (all maintained ones, or the profiles given): OWL's built-in login, or the
+    user's own script when Settings names one."""
     state = ui()
     script = state["login"].get("script")
-    if not script or not Path(script).is_file():
-        raise HTTPException(400, "Set the path of your aws_login.py first (Settings › Log in to all).")
+    custom = bool(script and Path(script).is_file())
     if login_status().get("running"):
         raise HTTPException(409, "Log in to all is already running.")
     _, remembered = inv.saved()
     profiles = [p for p, e in sorted(remembered.items()) if e.get("enabled", True)]
-    command = state["login"].get("command") or default_command(script)
+    if body and body.profiles:
+        unknown = [p for p in body.profiles if p not in remembered]
+        if unknown:
+            raise HTTPException(404, f"Not a saved profile: {', '.join(unknown)}.")
+        profiles = list(body.profiles)
+    if not profiles:
+        raise HTTPException(400, "There are no accounts to log in to yet. Add an account first.")
+    if custom:
+        command = state["login"].get("command") or default_command(script)
+        cwd = str(Path(script).parent)
+        title = "aws_login.py"
+    else:
+        command, cwd, title = builtin_command(profiles), str(Path.home()), "AWS login"
+        result_path().unlink(missing_ok=True)
     log_file = login_status_path().with_name("login.log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
@@ -357,8 +443,8 @@ def start_login():
         info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         info.wShowWindow = 1  # SW_SHOWNORMAL
         # /s /c "…": cmd takes everything between the outer quotes as typed, inner quotes included.
-        argv = (f'"{os.environ.get("COMSPEC", "cmd.exe")}" /s /c "title OWL - aws_login.py && {command} '
-                f'|| (echo. & echo aws_login.py ended with an error. & pause & exit /b 1)"')
+        argv = (f'"{os.environ.get("COMSPEC", "cmd.exe")}" /s /c "title OWL - {title} && {command} '
+                f'|| (echo. & echo {title} ended with an error. & pause & exit /b 1)"')
         options = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": info}
         out = None
     else:
@@ -366,7 +452,7 @@ def start_login():
         options = {"start_new_session": True, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True}
         out = open(log_file, "w", encoding="utf-8")
     try:
-        process = subprocess.Popen(argv, cwd=str(Path(script).parent), stdout=out, **options)
+        process = subprocess.Popen(argv, cwd=cwd, stdout=out, **options)
     except OSError as e:
         raise HTTPException(500, f"Could not run {command}: {e}")
     finally:
@@ -374,7 +460,7 @@ def start_login():
             out.close()
     LOGIN["process"] = process
     write_login({"state": "running", "pid": process.pid, "started": inv.now_iso(), "t0": time.time(), "command": command,
-                 "profiles": {p: {"status": "logging in"} for p in profiles}})
+                 "builtin": not custom, "profiles": {p: {"status": "logging in"} for p in profiles}})
     return {"ok": True, "pid": process.pid, "command": command, "profiles": profiles}
 
 

@@ -345,3 +345,14 @@ details.card > summary{cursor:pointer}
 /* The rail stays in view while the page scrolls, so the theme switch at its foot is always reachable. */
 @media (min-width:901px){.shell{flex-wrap:nowrap}.rail{position:sticky;top:0;height:100vh;overflow-y:auto;flex:0 0 240px}}
 .rail-foot #theme-toggle{display:inline-flex;align-items:center;gap:6px}
+
+/* Account lookup in the config file */
+.found-box{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--soft,transparent)}
+.found-box p{margin:0 0 6px}
+table.found{width:100%;border-collapse:collapse}
+table.found td{padding:6px 10px 6px 0;vertical-align:middle}
+table.found tr.match td:first-child{font-weight:700}
+.env-pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}
+details.manual{margin-top:8px}
+details.manual summary{cursor:pointer;color:var(--muted)}
+details.manual form{margin-top:12px}

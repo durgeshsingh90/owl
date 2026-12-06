@@ -113,6 +113,46 @@
   }
 
   // One or many files: each is previewed (new, changed, identical, or an error) before anything is saved.
+  // An AWS shared service is not uploaded: give its account number or name, and ~/.aws/config says the rest.
+  async function addAwsPage() {
+    view.innerHTML = `<a class="back" href="#/">‹ All services</a>
+      <div class="head"><div><h1>Add an AWS shared service</h1><p>Give an account number or a name such as <span class="mono">mc-secureaccess-prod</span>. It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is linked, with AWS Inventory too. Nothing is uploaded.</p></div></div>
+      <form class="card" id="aws-form" style="max-width:760px">
+        <label class="field">Account number or name<input type="text" name="q" class="mono" required autocomplete="off" placeholder="123456789012 or mc-secureaccess-prod"></label>
+        <div id="aws-found" aria-live="polite"></div>
+        <label class="field">Service name <small class="muted">optional; the shared part of the profile names if empty</small><input type="text" name="name" autocomplete="off" placeholder="e.g. Secure Access (mc-secureaccess)"></label>
+        <div class="form-message"></div>
+        <div class="actions"><button type="submit" class="button primary" id="aws-go" disabled>Add the service</button></div>
+      </form>`;
+    const form = $("#aws-form"), found = $("#aws-found"), go = $("#aws-go");
+    let timer = null;
+    const look = async () => {
+      const q = form.q.value.trim();
+      if (!q) { found.innerHTML = ""; go.disabled = true; return; }
+      try {
+        const r = await call(`/aws/resolve?${new URLSearchParams({q})}`);
+        if (form.q.value.trim() !== q) return;
+        if (!r.config_found) found.innerHTML = `<p class="error">There is no AWS config file at <span class="mono">${esc(r.config)}</span>.</p>`;
+        else if (!r.found) found.innerHTML = `<p class="muted">Nothing in <span class="mono">${esc(r.config)}</span> matches “${esc(q)}”.</p>`;
+        else found.innerHTML = `<div class="found-box"><p><strong>${esc(r.base)}</strong> · ${r.members.length} environment${r.members.length === 1 ? "" : "s"} found</p>
+          <table class="found"><tbody>${r.members.map(m => `<tr class="${m.profile === r.matched ? "match" : ""}"><td class="mono">${esc(m.profile)}</td><td><span class="env-pill">${esc(m.env_word || "—")}</span></td>
+          <td class="mono">${esc(m.account_id || "number not in the config")}</td><td>${m.in_inventory ? `<span class="chip ok">In AWS Inventory</span>` : `<span class="chip plain">Not in AWS Inventory</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+        go.disabled = !r.found;
+        form.name.placeholder = r.found ? r.base : form.name.placeholder;
+      } catch (e) { found.innerHTML = `<p class="error">${esc(e.message)}</p>`; go.disabled = true; }
+    };
+    form.q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 300); });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      go.disabled = true;
+      try {
+        const r = await call("/aws/services", "POST", {q: form.q.value.trim(), name: form.name.value.trim()});
+        location.hash = `#/service/${encodeURIComponent(r.slug)}`;
+      } catch (e) { showError(form.querySelector(".form-message"), e); go.disabled = false; }
+    });
+    form.q.focus();
+  }
+
   async function uploadPage(params) {
     view.innerHTML = `<div class="head"><div><h1>Upload</h1><p>Drop JSON files and their PDFs (TADs) together, or either alone. Each JSON is matched to its service by its application name, so OWL tells you whether it is new, unchanged, or exactly what changed; each PDF goes to the service whose JSON names it as its source file. Nothing is saved until you press Save.</p></div></div>
       <section class="card"><form id="pick" class="form">
@@ -261,7 +301,29 @@
       const used = new Set(envs.flatMap(e => keyedFor(e).map(([section]) => section)));
       const plainOthers = others.filter(([k, v]) => !(v && typeof v === "object" && !Array.isArray(v)) || !used.has(k));
       const ipsBtn = (value, what) => (n => n.length ? copyBtn(n.join("\n"), `all ${n.length} IPs ${what}`, `Copy ${n.length} IP${n.length === 1 ? "" : "s"}`) : "")(ips(value));
+      // AWS service: its accounts as linked from ~/.aws/config, and whether AWS Inventory has each one.
+      let awsCard = "";
+      if (s.platform === "aws" && s.places.some(p => p.profile)) {
+        const status = await call(`/services/${encodeURIComponent(slug)}/aws-status`).catch(() => null);
+        const inv = Object.fromEntries(((status && status.members) || []).map(m => [m.profile, m]));
+        const linked = new Set(s.places.map(p => p.profile));
+        const fresh = ((status && status.members) || []).filter(m => !linked.has(m.profile));
+        const missing = ((status && status.members) || []).filter(m => !m.in_inventory);
+        awsCard = `<section class="card" id="aws-card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Linked from your AWS config by name and number, and to AWS Inventory.</p></div>
+          <div class="actions"><button type="button" class="button small" id="aws-relink">Read the AWS config again</button>
+          ${missing.length ? `<button type="button" class="button small primary" id="aws-add-inv">Add ${missing.length} to AWS Inventory</button>` : ""}</div></div>
+          <table class="found aws-accts"><thead><tr><th>Environment</th><th>Profile</th><th>Account number</th><th>Region</th><th>AWS Inventory</th></tr></thead><tbody>
+          ${s.places.map(p => { const m = inv[p.profile];
+            return `<tr><td><span class="env-pill">${esc(p.env || "—")}</span></td>
+            <td class="mono"><span class="val">${esc(p.profile || p.name || "—")}${p.profile ? copyBtn(p.profile, "the profile name") : ""}</span></td>
+            <td class="mono"><span class="val">${esc(p.account || "not known yet")}${p.account ? copyBtn(p.account, "the account number") : ""}</span></td>
+            <td>${esc(p.region || "—")}</td>
+            <td>${m && m.in_inventory ? `<a href="../aws-inventory/#/accounts/${encodeURIComponent(m.inventory_profile)}">Open in AWS Inventory ›</a>` : m ? `<span class="chip warn">Not in AWS Inventory yet</span>` : `<span class="muted">—</span>`}</td></tr>`; }).join("")}</tbody></table>
+          ${fresh.length ? `<p class="chip warn" style="align-self:flex-start">${fresh.length} more environment${fresh.length === 1 ? "" : "s"} in your AWS config: ${esc(fresh.map(m => m.profile).join(", "))}. Press “Read the AWS config again”.</p>` : ""}
+          <span id="aws-msg"></span></section>`;
+      }
       body = `
+        ${awsCard}
         ${envs.length > 1 ? `<nav class="env-jump" aria-label="Environments">${envs.map(e => `<a href="#env-${esc(e)}" data-jump="${esc(e)}" class="${envClass(e)}">${esc(ENV_LABEL[e] || e)}</a>`).join("")}</nav>` : ""}
         ${plainOthers.length ? `<section class="card"><h2>About</h2>${render(Object.fromEntries(plainOthers))}</section>` : ""}
         ${envs.map(e => {
@@ -275,7 +337,7 @@
                 ${render(Object.keys(mine).length === 1 && mine[e] !== undefined ? mine[e] : mine)}</div>`).join("")}
             </div></section>`;
         }).join("")}
-        ${!envs.length ? `<div class="empty"><strong>No environments in this JSON.</strong></div>` : ""}`;
+        ${!envs.length && !awsCard ? `<div class="empty"><strong>No environments in this JSON.</strong></div>` : ""}`;
     } else {
       // JSON & settings: the version history, the current JSON, and deleting the service.
       const {versions} = await call(`/services/${encodeURIComponent(slug)}/history`);
@@ -300,7 +362,7 @@
         <p><span class="plat plat-${esc(s.platform)}">${esc(s.platform_label)}</span> ${s.platform === "aws" && s.places.length ? `<span class="acct-list">${s.places.map(p => `<span class="acct"><strong>${esc(p.name || "AWS account")}</strong> <span class="mono">${esc(p.account || "number not set")}</span>${p.account ? copyBtn(p.account, "the account number") : ""}${p.region ? `<span class="svc-zone">${esc(p.region)}</span>` : ""}</span>`).join("")}</span>`
           : s.location ? `<strong>${esc(s.location.replace(/^AWS › /, ""))}</strong>` : `<span class="chip warn">Location not set</span>`}
           <button type="button" class="link-button" id="loc-open">${s.location ? "Change location" : "Assign location"}</button>
-          · Version ${s.version} · uploaded ${esc(when(s.uploaded_at))}${s.data.source_file ? ` · from ${sourceDoc ? `<a href="${API}/documents/${sourceDoc.id}" target="_blank" rel="noopener">${esc(s.data.source_file)}</a>` : esc(s.data.source_file)}` : ""}</p></div>
+          ${s.version ? `· Version ${s.version} · uploaded ${esc(when(s.uploaded_at))}` : "· linked from the AWS config"}${s.data.source_file ? ` · from ${sourceDoc ? `<a href="${API}/documents/${sourceDoc.id}" target="_blank" rel="noopener">${esc(s.data.source_file)}</a>` : esc(s.data.source_file)}` : ""}</p></div>
       </div>
       ${locationCard}
       <section class="docs" aria-label="Documents">
@@ -315,6 +377,23 @@
       <nav class="tabs" role="tablist"><a role="tab" href="${link({})}" aria-selected="${tab === "details"}">Details${envs.length ? ` · ${envs.length} environment${envs.length === 1 ? "" : "s"}` : ""}</a>
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}</a></nav>
       ${body}`;
+    const relink = $("#aws-relink");
+    if (relink) relink.addEventListener("click", async () => {
+      try { await call(`/services/${encodeURIComponent(slug)}/relink`, "POST"); await servicePage(slug, params); }
+      catch (e) { showError($("#aws-msg"), e); }
+    });
+    const addInv = $("#aws-add-inv");
+    if (addInv) addInv.addEventListener("click", async () => {
+      addInv.disabled = true; addInv.textContent = "Adding…";
+      try {
+        const q = (s.places.find(p => p.profile) || {}).profile;
+        const r = await fetch("/api/aws-inventory/accounts/lookup", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({q})});
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "AWS Inventory could not add them.");
+        await servicePage(slug, params);
+        $("#aws-msg").innerHTML = `<span class="chip ok">Added ${data.added.length} to AWS Inventory</span>${data.failed.length ? ` <span class="chip warn">${data.failed.length} failed: ${esc(data.failed.map(x => x.profile).join(", "))}</span>` : ""}`;
+      } catch (e) { addInv.disabled = false; showError($("#aws-msg"), e); }
+    });
     view.querySelectorAll("[data-jump]").forEach(a => a.addEventListener("click", event => {
       event.preventDefault();
       document.getElementById(`env-${a.dataset.jump}`).scrollIntoView({block: "start", behavior: "smooth"});
@@ -405,11 +484,12 @@
     const [path, query = ""] = location.hash.replace(/^#/, "").split("?");
     const params = new URLSearchParams(query);
     const parts = path.split("/").filter(Boolean);
-    const nav = parts[0] === "upload" ? "upload" : "services";
+    const nav = parts[0] === "upload" ? "upload" : parts[0] === "add-aws" ? "add-aws" : "services";
     document.querySelectorAll(".rail a[data-nav]").forEach(a => a.dataset.nav === nav && parts[0] !== "service" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     markRail();
     try {
       if (parts[0] === "upload") await uploadPage(params);
+      else if (parts[0] === "add-aws") await addAwsPage();
       else if (parts[0] === "service" && parts[1]) await servicePage(decodeURIComponent(parts[1]), params);
       else await servicesPage();
     } catch (e) { view.innerHTML = `<div class="error" role="alert">Could not load this page: ${esc(e.message)}. Check that OWL's backend is running.</div>`; }
@@ -428,7 +508,7 @@
   const nameParts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
   const railItem = (s, extra = "") => {
     const [title, code] = nameParts(s.name);
-    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).flatMap(p => [p.account, p.region]).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
+    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).some(p => p.profile) ? s.places.map(p => p.env).filter(Boolean) : (s.places || []).flatMap(p => [p.account, p.region]).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
     return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
       <span class="svc-name">${esc(title)}</span>
       <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span>${extra}</a>`;
@@ -447,9 +527,12 @@
       const list = railServices.filter(s => platformOf(s) === p).sort((a, b) => a.name.localeCompare(b.name));
       if (!list.length) return "";
       if (p === "none") return folder(p, label, list.length, list.map(s => railItem(s)).join(""), "rail-platform");
-      const places = [...new Set(list.flatMap(placesOf))].sort();
-      return folder(p, label, list.length, places.map(place => {
-        const here = list.filter(s => placesOf(s).includes(place));
+      // AWS services linked from the AWS config list their environments as tags; the rest sit under their account.
+      const linked = p === "aws" ? list.filter(s => (s.places || []).some(x => x.profile)) : [];
+      const manual = list.filter(s => !linked.includes(s));
+      const places = [...new Set(manual.flatMap(placesOf))].sort();
+      return folder(p, label, list.length, linked.map(s => railItem(s)).join("") + places.map(place => {
+        const here = manual.filter(s => placesOf(s).includes(place));
         return folder(`${p}:${place}`, place, here.length, here.map(s => railItem(s)).join(""), "rail-place");
       }).join(""), "rail-platform");
     }).join("");

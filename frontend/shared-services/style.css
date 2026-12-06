@@ -273,3 +273,12 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 
 .acct-list{display:inline-flex;flex-wrap:wrap;gap:8px;vertical-align:middle}
 .acct{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid var(--line,#d8dce3);border-radius:8px}
+
+/* AWS accounts found in the config */
+.found-box{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.found-box p{margin:0 0 6px}
+table.found{width:100%;border-collapse:collapse;font-size:14px}
+table.found th{text-align:left;font-weight:600;color:var(--muted);padding:4px 12px 6px 0}
+table.found td{padding:6px 12px 6px 0;vertical-align:middle}
+table.found tr.match td:first-child{font-weight:700}
+.env-pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}

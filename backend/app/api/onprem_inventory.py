@@ -127,6 +127,79 @@ def env_values(slug: str, env: str):
     return {"slug": slug, "env": env, "values": values}
 
 
+# ---------------------------------------------------------------------------- AWS shared services by account
+
+def aws_family(q):
+    """What ~/.aws/config says about q (an account number or a name): all its environments, and which of them
+    AWS Inventory has."""
+    from app.api import aws_inventory_home
+
+    return aws_inventory_home.lookup_view(q)
+
+
+@router.get("/aws/resolve")
+def aws_resolve(q: str = Query("", max_length=128)):
+    return aws_family(q)
+
+
+class AwsService(BaseModel):
+    q: str = Field(min_length=1, max_length=128)  # an account number, a profile name, or the part they share
+    name: str = Field("", max_length=120)
+
+
+def members_for(found):
+    from app.api import aws_inventory
+
+    _, remembered = aws_inventory.saved()
+    out = []
+    for m in found["members"]:
+        number = m["account_id"] or (remembered.get(m["inventory_profile"] or m["profile"]) or {}).get("account_id", "")
+        out.append({**m, "account_id": number or ""})
+    return out
+
+
+@router.post("/aws/services")
+def add_aws_service(value: AwsService):
+    """Adds (or re-reads) an AWS shared service from an account number or name. Every environment found in the
+    AWS config is linked; no file is uploaded."""
+    found = aws_family(value.q)
+    if not found["found"]:
+        raise HTTPException(404, f"No profile in {found['config']} matches {value.q}." if found["config_found"]
+                            else f"There is no AWS config file at {found['config']}.")
+    try:
+        slug = store.link_aws_service(value.name.strip() or found["base"], members_for(found))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return {"slug": slug, **found}
+
+
+def family_query(slug):
+    s = store.service(slug)
+    if s is None or s["platform"] != "aws":
+        raise HTTPException(404, "AWS service not found.")
+    first = next((p for p in s["places"] if p.get("profile") or p.get("account")), None)
+    if first is None:
+        raise HTTPException(404, "This service has no account yet.")
+    return s, first.get("profile") or first["account"]
+
+
+@router.get("/services/{slug}/aws-status")
+def aws_status(slug: str):
+    """The service's environments as ~/.aws/config has them now, and which ones AWS Inventory has."""
+    return aws_family(family_query(slug)[1])
+
+
+@router.post("/services/{slug}/relink")
+def aws_relink(slug: str):
+    """Read the AWS config again: environments created since are added to the service."""
+    s, query = family_query(slug)
+    found = aws_family(query)
+    if not found["found"]:
+        raise HTTPException(404, "The account is no longer in the AWS config.")
+    store.link_aws_service(s["name"], members_for(found), slug=slug)
+    return {"slug": slug, **found}
+
+
 class Location(BaseModel):
     platform: str = Field("onprem", pattern=r"^(onprem|aws)$")
     site: str = Field("", max_length=40)

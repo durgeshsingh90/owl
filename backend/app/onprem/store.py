@@ -168,19 +168,27 @@ def detect_platform(data):
 
 
 def aws_names():
-    """Account number -> profile name, from AWS Inventory, for labels. Empty when it is not there."""
+    """Account number -> profile name, from AWS Inventory and then ~/.aws/config, for labels."""
+    names = {}
     try:
         from app.api import aws_inventory
 
         db = aws_inventory.open_db()
-        if db is None:
-            return {}
-        try:
-            return {r["account_id"]: r["profile"] for r in db.execute("SELECT account_id, profile FROM accounts")}
-        finally:
-            db.close()
+        if db is not None:
+            try:
+                names = {r["account_id"]: r["profile"] for r in db.execute("SELECT account_id, profile FROM accounts")}
+            finally:
+                db.close()
     except Exception:  # noqa: BLE001 — labels only
-        return {}
+        names = {}
+    try:
+        from app import aws_config
+
+        for number, profile in aws_config.account_names().items():
+            names.setdefault(number, profile)
+    except Exception:  # noqa: BLE001
+        pass
+    return names
 
 
 def places_of(row):
@@ -195,9 +203,9 @@ def places_of(row):
     return places
 
 
-def account_label(account, names=None):
-    """mc-secureaccess-nonp (123456789012): the name AWS Inventory knows, always with the account number."""
-    name = (names or {}).get(account, "")
+def account_label(account, names=None, profile=""):
+    """mc-secureaccess-nonp (123456789012): the profile name, always with the account number."""
+    name = profile or (names or {}).get(account, "")
     if not account:
         return "account not set"
     return f"{name} ({account})" if name else account
@@ -208,7 +216,7 @@ def label_of(row, names=None):
         places = places_of(row)
         if not places:
             return ""
-        who = ", ".join(account_label(p["account"], names) for p in places)
+        who = ", ".join(account_label(p["account"], names, p.get("profile", "")) for p in places)
         regions = sorted({p["region"] for p in places if p["region"]})
         return f"AWS › {who}" + (f" · {', '.join(regions)}" if regions else "")
     return location_label(row["site"], row["zone"])
@@ -217,7 +225,7 @@ def label_of(row, names=None):
 def placed(row, names=None):
     """The location fields of a service row, for the API."""
     platform = row["platform"] or "onprem"
-    places = [{**p, "name": (names or {}).get(p["account"], "")} for p in places_of(row)] if platform == "aws" else []
+    places = [{**p, "name": p.get("profile") or (names or {}).get(p["account"], "")} for p in places_of(row)] if platform == "aws" else []
     return {"platform": platform, "platform_label": PLATFORMS.get(platform, platform), "site": row["site"], "zone": row["zone"],
             "zones": zone_list(row["zone"]) if platform == "onprem" else [], "account": row["account"], "region": row["region"],
             "account_name": (names or {}).get(row["account"], ""), "places": places, "location": label_of(row, names)}
@@ -444,14 +452,16 @@ def set_location(slug, site, zone, platform="onprem", account="", region="", pla
     if platform == "aws":
         for p in places if places is not None else ([{"account": account, "region": region}] if account or region else []):
             a, r = str(p.get("account") or "").strip(), str(p.get("region") or "").strip()
-            if not a and not r:
+            profile, env = str(p.get("profile") or "").strip()[:128], str(p.get("env") or "").strip()[:20]
+            if not a and not r and not profile:
                 continue
             if a and not AWS_ACCOUNT.match(a):
                 raise ValueError(f"An AWS account number is 12 digits ({a}).")
             if r and not AWS_REGION.match(r):
                 raise ValueError(f"A region looks like us-east-1 ({r}).")
-            if {"account": a, "region": r} not in clean:
-                clean.append({"account": a, "region": r})
+            entry = {"account": a, "region": r, **({"profile": profile} if profile else {}), **({"env": env} if env else {})}
+            if entry not in clean:
+                clean.append(entry)
         site = zone = ""
         account, region = (clean[0]["account"], clean[0]["region"]) if clean else ("", "")
     else:
@@ -460,6 +470,26 @@ def set_location(slug, site, zone, platform="onprem", account="", region="", pla
     with connection() as db:
         return db.execute("UPDATE services SET platform = ?, site = ?, zone = ?, account = ?, region = ?, places = ?, updated_at = ? "
                           "WHERE slug = ?", (platform, site, zone, account, region, json.dumps(clean) if clean else "", now(), slug)).rowcount > 0
+
+
+def link_aws_service(name, members, slug=None):
+    """Creates (or re-links) an AWS shared service from the profiles ~/.aws/config found: one place per
+    environment, each with its profile, account number and region. No JSON is involved.
+    members = [{profile, account_id, region, env}]"""
+    name = str(name or "").strip()
+    if not name or not members:
+        raise ValueError("A name and at least one account are needed.")
+    slug = slug or slugify(name)
+    places = [{"account": m.get("account_id", ""), "region": m.get("region", ""), "profile": m["profile"], "env": m.get("env_word") or m.get("env", "")}
+              for m in members]
+    with connection() as db:
+        existing = db.execute("SELECT id FROM services WHERE slug = ?", (slug,)).fetchone()
+        stamp = now()
+        if existing is None:
+            db.execute("INSERT INTO services (slug, name, platform, created_at, updated_at) VALUES (?,?,?,?,?)",
+                       (slug, name, "aws", stamp, stamp))
+    set_location(slug, "", "", "aws", places=places)
+    return slug
 
 
 def delete_service(slug):
@@ -488,7 +518,8 @@ def search(q, limit=50):
         fields += [("pdf", d) for d in docs.get(r["id"], [])]
         if r["platform"] == "aws":  # each account by number and by name, and its region, so any of them finds the service
             for p in places_of(r):
-                fields += [(k, v) for k, v in (("aws account", p["account"]), ("aws account name", names.get(p["account"], "")),
+                fields += [(k, v) for k, v in (("aws account", p["account"]), ("aws profile", p.get("profile", "")),
+                                               ("aws account name", names.get(p["account"], "")), ("aws env", p.get("env", "")),
                                                ("aws region", p["region"])) if v]
         fields += [(path, value) for path, value in diff.flatten(json.loads(r["content"]) if r["content"] else {}, "")]
         text = " ".join(f"{p} {v}" for p, v in fields).lower()
