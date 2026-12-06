@@ -242,9 +242,11 @@ class HomeScreensTest(unittest.TestCase):
             else:
                 self.fail("the login did not end")
         calls = record.read_text().splitlines()
-        self.assertEqual(calls[0], "sso login --profile a-dev --no-verify-ssl | key=none ca=none")
-        self.assertEqual(calls[1], "sts get-caller-identity --profile a-dev --no-verify-ssl | key=none ca=none")
-        self.assertEqual(len(calls), 3)  # b-prod's sso login fails, so its identity check is not tried
+        # a-dev answers the check, so it is not logged in again; b-prod fails the check, its sso login fails too
+        self.assertEqual(calls[0], "sts get-caller-identity --profile a-dev --no-verify-ssl | key=none ca=none")
+        self.assertEqual(calls[1], "sts get-caller-identity --profile b-prod --no-verify-ssl | key=none ca=none")
+        self.assertEqual(calls[2], "sso login --profile b-prod --no-verify-ssl | key=none ca=none")
+        self.assertEqual(len(calls), 3)
         self.assertEqual(status["state"], "failed")
         self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "failed"})
         self.assertIn("b-prod", status["message"])

@@ -417,7 +417,7 @@ def signed_in(profile):
     env = {k: v for k, v in os.environ.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
     try:
         done = subprocess.run(f"aws sts get-caller-identity --profile {profile} --no-verify-ssl", shell=True, env=env,
-                              capture_output=True, timeout=40)
+                              capture_output=True, timeout=40, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return done.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -455,22 +455,14 @@ def start_login(body: LoginRun | None = None):
     result_path().unlink(missing_ok=True)
     log_file = login_status_path().with_name("login.log")
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    # No console window of its own: the script's output goes to the login log, and the browser opens for the SSO sign-in.
+    out = open(log_file, "w", encoding="utf-8")
+    argv = command
+    options = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True}
     if os.name == "nt":
-        # Its own visible console window, as when run from cmd. Not shell=True: Python hides the window
-        # of a shell=True command (SW_HIDE), so a script waiting for input, or a browser it opens, is never seen.
-        # The window stays open on an error so its message can be read.
-        info = subprocess.STARTUPINFO()
-        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        info.wShowWindow = 1  # SW_SHOWNORMAL
-        # /s /c "…": cmd takes everything between the outer quotes as typed, inner quotes included.
-        argv = (f'"{os.environ.get("COMSPEC", "cmd.exe")}" /s /c "title OWL - {title} && {command} '
-                f'|| (echo. & echo {title} ended with an error. & pause & exit /b 1)"')
-        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": info}
-        out = None
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
-        argv = command
-        options = {"start_new_session": True, "stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True}
-        out = open(log_file, "w", encoding="utf-8")
+        options["start_new_session"] = True
     try:
         process = subprocess.Popen(argv, cwd=cwd, stdout=out, **options)
     except OSError as e:

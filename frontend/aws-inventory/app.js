@@ -260,14 +260,14 @@
         await homePage();
       } catch (e) { message(box, e.message, true); }
     }));
-    // Checks every profile first; only the ones that are not signed in get the login window. Resolves when it ends.
+    // Checks every profile first; only the ones that are not signed in are logged in. Resolves when it ends.
     const signIn = async (profiles, say) => {
       say(`Checking ${plural(profiles.length, "account")}…`);
       const have = (await send("/login/check", "POST", {profiles})).profiles;
       const todo = profiles.filter(p => !have[p]);
       let ok = profiles.filter(p => have[p]), message = "";
       if (todo.length) {
-        say(`Signing in ${plural(todo.length, "account")}… finish it in the login window`);
+        say(`Signing in ${plural(todo.length, "account")}… finish the sign-in in your browser`);
         await send("/login", "POST", {profiles: todo});
         let status;
         do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
@@ -1730,7 +1730,7 @@
         </section>
       </div>
       <section class="card"><h2>Log in to all</h2>
-        <p class="muted" style="margin:0">Built in: OWL logs in to every account it maintains, the way your aws_login.py does. For each one it finds the profile in your AWS config file by account number, clears old credentials from the environment, then runs <code class="mono">aws sso login --profile …</code> and <code class="mono">aws sts get-caller-identity --profile …</code> (both with <code class="mono">--no-verify-ssl</code>). On Windows it opens in its own window and your browser opens for each SSO sign-in. Each account shows as logged in once it gets through.</p>
+        <p class="muted" style="margin:0">Built in: OWL logs in to every account it maintains, the way your aws_login.py does. For each one it finds the profile in your AWS config file, clears old credentials from the environment and checks the session with <code class="mono">aws sts get-caller-identity --profile …</code>. Only if that fails does it run <code class="mono">aws sso login --profile …</code> and check again (all with <code class="mono">--no-verify-ssl</code>). It runs in the background with no extra window; your browser opens for each SSO sign-in that is needed.</p>
         <p id="login-last" class="muted" role="status" style="margin:0">${login.state ? `Last run ${esc(when(login.finished || login.started))}: ${esc(login.state)}${login.message ? ` · ${esc(login.message)}` : ""}` : "Not run yet."}</p>
       </section>
       <form class="settings" id="settings-form">

@@ -3,10 +3,13 @@
 Same logic, same commands: find the profile of an account in ~/.aws/config (the section whose sso_account_id is
 the account number), drop old credentials and CA bundle from the environment, then run
 
+    aws sts get-caller-identity --profile <profile> --no-verify-ssl   (already signed in? then done)
     aws sso login --profile <profile> --no-verify-ssl
     aws sts get-caller-identity --profile <profile> --no-verify-ssl
 
-through the shell, in the window this script runs in. Nothing is asked: the accounts are on the command line.
+through the shell. An account that already answers the get-caller-identity check is not logged in again.
+Nothing is asked and no window of its own is needed: the accounts are on the command line, the browser opens for
+the SSO sign-in, and everything printed goes to OWL's login log.
 A profile name works as well as an account number.
 
     python aws_login.py [--result result.json] ACCOUNT_OR_PROFILE [ACCOUNT_OR_PROFILE ...]
@@ -42,9 +45,10 @@ def find_profile(account_id):
 
 
 def run(cmd):
+    """Runs one command through the shell, output into this process's output (OWL's login log). No window."""
     print("\n" + "=" * 120)
     print(cmd)
-    print("=" * 120)
+    print("=" * 120, flush=True)
     result = subprocess.run(cmd, shell=True)
     return result.returncode == 0
 
@@ -68,15 +72,13 @@ def process_account(account_id):
     os.environ.pop("AWS_SESSION_TOKEN", None)
     os.environ.pop("AWS_CA_BUNDLE", None)
 
-    commands = [
-        f"aws sso login --profile {profile} --no-verify-ssl",
-        f"aws sts get-caller-identity --profile {profile} --no-verify-ssl",
-    ]
+    check = f"aws sts get-caller-identity --profile {profile} --no-verify-ssl"
+    if run(check):  # a live session already: nothing to log in
+        print(f"\nALREADY SIGNED IN: {account_id}")
+        return True, profile
 
-    for cmd in commands:
-        success = run(cmd)
-
-        if not success:
+    for cmd in (f"aws sso login --profile {profile} --no-verify-ssl", check):
+        if not run(cmd):
             print(f"\nFAILED: {cmd}")
             return False, profile
 
