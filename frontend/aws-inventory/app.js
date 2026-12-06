@@ -260,20 +260,43 @@
         await homePage();
       } catch (e) { message(box, e.message, true); }
     }));
-    // Checks every profile first; only the ones that are not signed in are logged in. Resolves when it ends.
+    // The steps of Sync, shown as they happen: checking → logging in → logged in → syncing.
+    const steps = (rows, head, note) => {
+      let box = $("#signin");
+      if (!box) { box = document.createElement("section"); box.id = "signin"; box.className = "card"; box.setAttribute("aria-live", "polite"); $("#home-message").after(box); }
+      const icon = t => t.startsWith("Signed in") || t.startsWith("Logged in") ? "ok" : /^(Could not|Not signed)/.test(t) ? "bad" : "";
+      box.innerHTML = `<h2>${esc(head)}</h2><table class="found"><tbody>${Object.entries(rows).map(([p, t]) =>
+        `<tr><td class="mono">${esc(p)}</td><td><span class="chip ${icon(t) === "ok" ? "ok" : icon(t) === "bad" ? "warn" : "plain"}">${esc(t)}</span></td></tr>`).join("")}</tbody></table>
+        ${note ? `<p class="muted mono" style="margin:8px 0 0;overflow-wrap:anywhere">${esc(note)}</p>` : ""}`;
+    };
+    // Checks every profile first; only the ones that are not signed in are logged in; resolves when that is over.
     const signIn = async (profiles, say) => {
-      say(`Checking ${plural(profiles.length, "account")}…`);
+      const rows = Object.fromEntries(profiles.map(p => [p, "Checking…"]));
+      steps(rows, "Checking who is signed in", "");
+      say("Checking…");
       const have = (await send("/login/check", "POST", {profiles})).profiles;
+      profiles.forEach(p => { rows[p] = have[p] ? "Signed in already" : "Needs login"; });
       const todo = profiles.filter(p => !have[p]);
-      let ok = profiles.filter(p => have[p]), message = "";
+      let message = "";
       if (todo.length) {
-        say(`Signing in ${plural(todo.length, "account")}… finish the sign-in in your browser`);
+        todo.forEach(p => { rows[p] = "Logging in… approve it in your browser"; });
+        steps(rows, `Logging in ${plural(todo.length, "account")}`, "");
+        say("Logging in…");
         await send("/login", "POST", {profiles: todo});
         let status;
-        do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
-        ok = ok.concat(todo.filter(p => ((status.profiles || {})[p] || {}).status === "ok"));
+        do {
+          await new Promise(res => setTimeout(res, 2000));
+          status = await get("/login");
+          steps(rows, `Logging in ${plural(todo.length, "account")}`, (status.log || []).slice(-1)[0] || "");
+        } while (status.running);
         message = status.message || "";
+        // The browser approval can land after the script gave up, so the session itself decides, not the script's exit.
+        const now = (await send("/login/check", "POST", {profiles: todo})).profiles;
+        todo.forEach(p => { rows[p] = now[p] ? "Logged in" : "Could not log in"; });
+        if (todo.some(p => !now[p])) message = [message, ...(status.log || []).slice(-3)].filter(Boolean).join(" · ");
       }
+      const ok = profiles.filter(p => rows[p].startsWith("Signed in") || rows[p].startsWith("Logged in"));
+      steps(rows, ok.length ? "Starting the sync" : "Nothing could be signed in", message);
       return {ok, failed: profiles.filter(p => !ok.includes(p)), message};
     };
     const startSync = async (profiles, button) => {
@@ -281,7 +304,8 @@
       try {
         const names = profiles.length ? profiles : enabled.map(a => a.profile);
         const out = await signIn(names, t => { button.textContent = t; });
-        if (!out.ok.length) throw new Error(`Nothing is signed in${out.message ? ": " + out.message : ""}. Try again.`);
+        if (!out.ok.length) throw new Error(`Could not sign in${out.message ? ": " + out.message : ""}.`);
+        button.textContent = "Syncing…";
         await send("/sync", "POST", {profiles: out.ok.length === enabled.length && !profiles.length ? [] : out.ok});
         location.hash = "#/sync";
       } catch (e) {

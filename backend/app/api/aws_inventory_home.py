@@ -342,6 +342,14 @@ def login_status():
     return status
 
 
+def log_lines(n):
+    try:
+        lines = [l.strip()[:300] for l in login_status_path().with_name("login.log").read_text(errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return []
+    return [l for l in lines if not set(l) <= {"="}][-n:]
+
+
 def log_tail():
     try:
         lines = [l for l in login_status_path().with_name("login.log").read_text(errors="replace").splitlines() if l.strip()]
@@ -387,7 +395,7 @@ def login_settings(state):
 
 @router.get("/login")
 def get_login():
-    return {**login_status(), "settings": login_settings(ui())}
+    return {**login_status(), "settings": login_settings(ui()), "log": log_lines(8)}
 
 
 @router.put("/login/settings")
@@ -458,7 +466,7 @@ def start_login(body: LoginRun | None = None):
     # No console window of its own: the script's output goes to the login log, and the browser opens for the SSO sign-in.
     out = open(log_file, "w", encoding="utf-8")
     argv = command
-    options = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True}
+    options = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True, "env": {**os.environ, "PYTHONUNBUFFERED": "1"}}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
