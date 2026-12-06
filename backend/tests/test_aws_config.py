@@ -140,3 +140,27 @@ class AwsConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionExpiryTest(unittest.TestCase):
+    def test_expiry_comes_from_the_sso_token_cache(self):
+        import json
+        from datetime import datetime, timedelta, timezone
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config"
+            config.write_text("[profile a-dev]\nsso_session = corp\nsso_account_id = 111111111111\n\n"
+                              "[sso-session corp]\nsso_start_url = https://corp.awsapps.com/start\n\n[profile other]\nsso_start_url = https://x/start\n")
+            cache = root / "cache"
+            cache.mkdir()
+            soon = datetime.now(timezone.utc) + timedelta(hours=5)
+            (cache / "1.json").write_text(json.dumps({"startUrl": "https://corp.awsapps.com/start", "accessToken": "t",
+                                                      "expiresAt": soon.strftime("%Y-%m-%dT%H:%M:%SZ")}))
+            (cache / "2.json").write_text(json.dumps({"startUrl": "https://corp.awsapps.com/start", "accessToken": "old",
+                                                      "expiresAt": "2020-01-01T00:00:00Z"}))
+            (cache / "3.json").write_text(json.dumps({"clientId": "registration"}))
+            with patch.dict(os.environ, {"OWL_AWS_SSO_CACHE": str(cache)}):
+                end = aws_config.session_expiry("a-dev", config)
+                self.assertAlmostEqual((end - datetime.now(timezone.utc)).total_seconds(), 5 * 3600, delta=5)
+                self.assertIsNone(aws_config.session_expiry("other", config))
+                self.assertIsNone(aws_config.session_expiry("nope", config))

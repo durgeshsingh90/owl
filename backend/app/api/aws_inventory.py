@@ -130,7 +130,7 @@ def overview():
             "account_id": account_id, "profile": profile, "alias": row.get("alias"),
             "regions": entry.get("regions") or settings.get("regions") or ["us-east-1"],
             "enabled": entry.get("enabled", True), "status": status, "last_sync": row.get("last_sync"),
-            "average_seconds": entry.get("avg_seconds"), "resources": counts.get(account_id, 0),
+            "average_seconds": average_of(entry), "resources": counts.get(account_id, 0),
             "no_permission": denied.get(account_id, 0) + denied_details.get(account_id, 0),
             "changes": changes.get(account_id, {}), "retry": entry.get("retry_permissions"),
         })
@@ -301,7 +301,7 @@ def account(name: str):
     base = {"ready": True, "profile": profile, "account_id": account_id,
             "regions": entry.get("regions") or settings.get("regions") or ["us-east-1"],
             "enabled": entry.get("enabled", True), "retry": entry.get("retry_permissions"),
-            "average_seconds": entry.get("avg_seconds"), "last_seconds": entry.get("last_seconds"),
+            "average_seconds": average_of(entry), "last_seconds": entry.get("last_seconds"),
             "durations": entry.get("durations") or [], "last_sync": entry.get("last_sync"),
             "synced": False, "alias": None, "connectivity": None, "by_region": [], "by_type": [],
             "no_permission": [], "coverage": None, "changes": []}
@@ -460,6 +460,15 @@ def app_pid():
         return None
 
 
+AVERAGE_OF = 5  # the average sync time uses the last five syncs of an account
+
+
+def average_of(entry):
+    """Average sync seconds of an account: its last five syncs (the script keeps their durations), else the saved average."""
+    durations = [d for d in (entry.get("durations") or []) if isinstance(d, (int, float))][-AVERAGE_OF:]
+    return round(sum(durations) / len(durations), 1) if durations else entry.get("avg_seconds")
+
+
 def alive(pid):
     if PROCESS is not None and PROCESS.pid == pid:
         return PROCESS.poll() is None  # also reaps it once it ended
@@ -527,7 +536,7 @@ def sync():
     return {"ready": True, **state, "started_here": bool(started_here),
             "log": tail(log_path()) if started_here else [],
             "accounts": [{"profile": p, "account_id": a.get("account_id"), "enabled": a.get("enabled", True),
-                          "average_seconds": a.get("avg_seconds"), "retry": bool(a.get("retry_permissions"))}
+                          "average_seconds": average_of(a), "retry": bool(a.get("retry_permissions"))}
                          for p, a in sorted(remembered.items())],
             "average_seconds": read_json(scripts_folder() / "aws_accounts.json", {}).get("average_seconds"),
             "workers": settings.get("max_parallel_calls", "auto")}

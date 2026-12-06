@@ -108,6 +108,24 @@ def planned_commands(status, regions, retry, commands):
 
 # ---------------------------------------------------------------------------- accounts and sync
 
+def session_of(profile, lg):
+    """{state: valid|expired|unknown, expires_at, seconds_left}: from the AWS CLI's SSO token cache, else 12 hours
+    after OWL's own last login of the profile."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    end = aws_config.session_expiry(profile)
+    if end is None and lg and lg.get("status") == "ok" and lg.get("at"):
+        try:
+            end = datetime.fromisoformat(lg["at"].replace("Z", "+00:00")) + timedelta(hours=12)
+            end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
+        except ValueError:
+            end = None
+    if end is None:
+        return {"state": "unknown"}
+    left = int((end - now).total_seconds())
+    return {"state": "valid" if left > 0 else "expired", "expires_at": end.isoformat(), "seconds_left": max(left, 0)}
+
+
 @router.get("/home")
 def home():
     """The Accounts & sync screen: every maintained account with its environment, login, last sync,
@@ -119,7 +137,7 @@ def home():
     ready = ov.get("ready", False)
     rows = ov["accounts"] if ready else [
         {"account_id": e.get("account_id"), "profile": p, "alias": None, "regions": regions_of(e, settings),
-         "enabled": e.get("enabled", True), "status": "never synced", "last_sync": None, "average_seconds": e.get("avg_seconds"),
+         "enabled": e.get("enabled", True), "status": "never synced", "last_sync": None, "average_seconds": inv.average_of(e),
          "resources": 0, "no_permission": 0, "changes": {}, "retry": e.get("retry_permissions")} for p, e in sorted(remembered.items())]
     status_by_account, latest_run, seen_new = {}, {}, {}
     if ready:
@@ -149,7 +167,7 @@ def home():
         needs_login = row["status"] not in ("ok", "never synced") and not (lg and lg.get("status") == "ok"
                                                                          and (lg.get("at") or "") > (row.get("last_sync") or ""))
         out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
-                    "syncing": syncing, "login": lg, "needs_login": needs_login,
+                    "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
                     "prod": m["env"] == "prod"})
     enabled = [r for r in out if r["enabled"]]
     known = [r["average_seconds"] for r in enabled if r.get("average_seconds")]
@@ -545,11 +563,29 @@ def seen_runs(db, state):
     return state["seen"]
 
 
+def sync_run_of(db):
+    """{account: the run of its last sync}: the newest run any of its resource types was listed in, or, with no
+    such record, the newest run that changed something."""
+    out = {a: runs[0] for a, runs in latest_runs(db).items()}
+    try:
+        for r in db.execute("SELECT account_id, MAX(last_run) AS run FROM type_status GROUP BY account_id"):
+            if r["run"] and r["run"] > out.get(r["account_id"], ""):
+                out[r["account_id"]] = r["run"]
+    except Exception:
+        pass
+    return out
+
+
+def is_new(run, account, last, seen):
+    """New: the change came with the account's last sync (and has not been marked as seen)."""
+    return run == last.get(account) and run > (seen.get(account) or "")
+
+
 def new_counts(db, state):
-    seen = seen_runs(db, state)
+    seen, last = seen_runs(db, state), sync_run_of(db)
     out = {}
     for r in db.execute("SELECT account_id, run, COUNT(*) n FROM changes GROUP BY account_id, run"):
-        if r["run"] > (seen.get(r["account_id"]) or ""):
+        if is_new(r["run"], r["account_id"], last, seen):
             out[r["account_id"]] = out.get(r["account_id"], 0) + r["n"]
     return out
 
@@ -567,6 +603,7 @@ def changes_feed(account: str = "", only_new: bool = False, days: int = Query(30
     since = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(time.time() - days * 86400))
     with closing(db):
         seen = seen_runs(db, state)
+        last_run = sync_run_of(db)
         counts = new_counts(db, state)
         dbaccounts = {r["account_id"]: dict(r) for r in db.execute("SELECT account_id, profile, last_sync FROM accounts")}
         summaries = {r["run"]: r for r in db.execute("SELECT run, finished, seconds, stopped, summary FROM runs")}
@@ -579,10 +616,10 @@ def changes_feed(account: str = "", only_new: bool = False, days: int = Query(30
             "SUM(c.action = 'modified') AS modified, COUNT(*) AS n FROM changes c WHERE " + " AND ".join(where) +
             " GROUP BY c.run, c.account_id ORDER BY c.run DESC, c.account_id", params)]
         if only_new:
-            groups = [g for g in groups if g["run"] > (seen.get(g["account_id"]) or "")]
+            groups = [g for g in groups if is_new(g["run"], g["account_id"], last_run, seen)]
         groups = groups[:runs]
         for g in groups:
-            g["new"] = g["run"] > (seen.get(g["account_id"]) or "")
+            g["new"] = is_new(g["run"], g["account_id"], last_run, seen)
             acct = dbaccounts.get(g["account_id"]) or {}
             g["profile"] = acct.get("profile")
             s = summaries.get(g["run"])

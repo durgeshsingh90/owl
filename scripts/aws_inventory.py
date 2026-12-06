@@ -2048,7 +2048,7 @@ def sync(args, out):
             log.info("%s %s: same account as profile %s, skipped", n, p, r["duplicate_of"])
         else:
             entry = accounts[p]
-            entry["durations"] = (entry.get("durations", []) + [r["seconds"]])[-10:]
+            entry["durations"] = (entry.get("durations", []) + [r["seconds"]])[-5:]
             entry["avg_seconds"] = round(sum(entry["durations"]) / len(entry["durations"]), 1)
             entry["last_seconds"] = r["seconds"]
             entry["account_id"] = r["account_id"]

@@ -106,3 +106,56 @@ def account_names() -> dict[str, str]:
         if p["account_id"]:
             names.setdefault(p["account_id"], p["profile"])
     return names
+
+
+def sso_cache_dir() -> Path:
+    return Path(os.environ.get("OWL_AWS_SSO_CACHE") or Path.home() / ".aws" / "sso" / "cache")
+
+
+def start_url_of(profile: str, path: Path | None = None) -> str:
+    """The SSO start URL a profile signs in through: its own sso_start_url, or its sso-session's."""
+    parser = configparser.RawConfigParser(strict=False, interpolation=None)
+    try:
+        parser.read(path or config_path(), encoding="utf-8-sig")
+    except (configparser.Error, OSError, UnicodeDecodeError):
+        return ""
+    section = f"profile {profile}" if parser.has_section(f"profile {profile}") else profile
+    if not parser.has_section(section):
+        return ""
+    url = parser.get(section, "sso_start_url", fallback="")
+    session = parser.get(section, "sso_session", fallback="")
+    if not url and session and parser.has_section(f"sso-session {session}"):
+        url = parser.get(f"sso-session {session}", "sso_start_url", fallback="")
+    return url.strip().rstrip("/#")
+
+
+def session_expiry(profile: str, path: Path | None = None):
+    """When the profile's SSO sign-in ends (a datetime in UTC), read from the AWS CLI's token cache
+    (~/.aws/sso/cache): the newest token for the profile's start URL. None when there is no token."""
+    from datetime import datetime, timezone
+    url = start_url_of(profile, path)
+    if not url:
+        return None
+    best = None
+    try:
+        files = list(sso_cache_dir().glob("*.json"))
+    except OSError:
+        return None
+    import json
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or not data.get("accessToken") or str(data.get("startUrl", "")).rstrip("/#") != url:
+            continue
+        text = str(data.get("expiresAt", "")).replace("Z", "+00:00")
+        try:
+            when = datetime.fromisoformat(text)
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if best is None or when > best:
+            best = when
+    return best

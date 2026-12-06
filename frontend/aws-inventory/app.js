@@ -147,8 +147,12 @@
       const errors = a.no_permission ? `<br><small class="muted">${number(a.no_permission)} no permission</small>` : "";
       return `<span class="state ok"><i></i>Synced</span>${errors}`;
     };
+    const timeLeft = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return h ? `${h}h ${m}m` : `${m}m`; };
     const loginCell = a => {
       if (a.login && a.login.status === "logging in") return `<span class="state run"><i></i>Logging in…</span>`;
+      const ses = a.session || {};
+      if (ses.state === "expired") return `<span class="state warn" title="The sign-in ended ${esc(when(ses.expires_at))}"><i></i>Expired</span>`;
+      if (ses.state === "valid") return `<span class="state ${ses.seconds_left < 1800 ? "warn" : "ok"}" title="Valid until ${esc(when(ses.expires_at))}"><i></i>Signed in · ${esc(timeLeft(ses.seconds_left))} left</span>`;
       if (a.login && a.login.status === "failed") return `<span class="state bad" title="${esc(a.login.message || "")}"><i></i>Login failed</span>`;
       if (a.needs_login) return `<span class="state warn"><i></i>Needs login</span>`;
       if (a.login && a.login.status === "ok") return `<span class="state ok"><i></i>Logged in ${esc(when(a.login.at).split(", ").pop())}</span>`;
@@ -170,7 +174,7 @@
         <div class="tile"><span>Accounts</span><strong class="num">${number(t.accounts)}</strong><small>${number(t.prod)} prod · ${number(t.nonprod)} non-prod${t.accounts - t.enabled ? ` · ${number(t.accounts - t.enabled)} left out` : ""}</small></div>
         <div class="tile"><span>Commands per full sync</span><strong class="num">${number(t.commands)}</strong><small>${enabled.length ? `${number(Math.round(t.commands / enabled.length))} per account, list commands in every region` : "no accounts yet"}</small></div>
         <div class="tile"><span>Time to sync all</span><strong class="num">${esc(longDuration(timeAll))}</strong><small>${esc(timeNote)}</small></div>
-        <a class="tile link" href="#/changes"><span>New changes</span><strong class="num${t.new ? " accent" : ""}">${number(t.new)}</strong><small>${t.new ? `in ${plural(t.new_accounts, "account")} · see Changes` : "nothing new since you last looked"}</small></a>
+        <a class="tile link" href="#/changes"><span>New changes</span><strong class="num${t.new ? " accent" : ""}">${number(t.new)}</strong><small>${t.new ? `from the last sync, in ${plural(t.new_accounts, "account")} · see Changes` : "nothing new in the last sync"}</small></a>
       </section>
       ${syncStrip(sync)}
       ${loginStrip(data)}
