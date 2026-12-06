@@ -175,23 +175,13 @@
       ${syncStrip(sync)}
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
-        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added. They are synced the first time you press Sync.</p></div>
+        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added and synced.</p></div>
         <form id="lookup-form" class="form-grid three">
           <label class="wide">Account number or name<input name="q" required placeholder="123456789012 or mc-secureaccess-prod" autocomplete="off" class="mono"></label>
-          <label class="wide">Regions <small class="muted">comma-separated; empty: the settings' regions; all: every enabled region</small><input name="regions" placeholder="us-east-1, us-east-2"></label>
           <div class="wide" id="lookup-result" aria-live="polite"></div>
-          <div class="actions wide"><button class="button primary" type="submit" id="lookup-add" disabled>Add the accounts</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
+          <div class="actions wide"><button class="button primary" type="submit" id="lookup-add" disabled>Add and sync</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
         </form>
         <p id="lookup-error" class="error" hidden></p>
-        <details class="manual"><summary>Not in the AWS config file? Add a profile by hand</summary>
-        <form id="add-form" class="form-grid three">
-          <label>AWS CLI profile<input name="profile" required placeholder="SSO profile name" autocomplete="off"></label>
-          <label>Display name <small class="muted">optional</small><input name="name" placeholder="e.g. payments-stage" autocomplete="off"></label>
-          <label>Environment<select name="env"><option value="">From the profile name</option>${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
-          <label class="wide">Regions <small class="muted">comma-separated; empty: the settings' regions; all: every enabled region</small><input name="regions" placeholder="us-east-1, us-east-2"></label>
-          <div class="actions wide"><button class="button primary" type="submit" id="add-save">Save account</button></div>
-        </form>
-        <p id="add-error" class="error" hidden></p></details>
       </section>
       <section class="card flush">
         <div class="card-head pad"><h2>All accounts</h2>
@@ -218,7 +208,7 @@
     wireTopSearch();
     const box = $("#home-message");
     view.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => { homeFilter = b.dataset.filter; homePage().catch(failed); }));
-    const card = $("#add-card"), form = $("#add-form");
+    const card = $("#add-card");
     const lookup = $("#lookup-form"), found = $("#lookup-result"), addButton = $("#lookup-add");
     let looked = null, lookTimer = null;
     const showFound = r => {
@@ -233,7 +223,7 @@
           <td class="mono">${esc(m.account_id || "number read on first login")}</td>
           <td>${m.in_inventory ? `<span class="chip ok">Already added</span>` : `<span class="chip warn">Will be added</span>`}</td></tr>`).join("")}</tbody></table></div>`;
       addButton.disabled = !todo;
-      addButton.textContent = todo ? `Add ${plural(todo, "account")}` : "All of them are added";
+      addButton.textContent = todo ? `Add and sync ${plural(todo, "account")}` : "All of them are added";
     };
     const look = async () => {
       const q = lookup.q.value.trim();
@@ -248,7 +238,11 @@
       error.hidden = true;
       busy(addButton, "Adding…");
       try {
-        const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: words(lookup.regions.value)});
+        const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: []});
+        if (r.added.length) {
+          try { await send("/sync", "POST", {profiles: r.added}); location.hash = "#/sync"; return; }
+          catch (e) { /* accounts are added; Sync can be pressed by hand */ }
+        }
         await homePage();
         message($("#home-message"), `Added ${plural(r.added.length, "account")}${r.added.length ? ": " + r.added.join(", ") : ""}.${r.failed.length ? " Could not add " + r.failed.map(x => `${x.profile} (${x.error})`).join("; ") + "." : " Press Sync to download them."}`, Boolean(r.failed.length));
       } catch (e) {
@@ -259,22 +253,6 @@
     });
     $("#add-toggle").addEventListener("click", () => { card.hidden = !card.hidden; if (!card.hidden) lookup.q.focus(); });
     $("#add-cancel").addEventListener("click", () => { card.hidden = true; });
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      const button = $("#add-save"), error = $("#add-error");
-      error.hidden = true;
-      busy(button, "Saving…");
-      try {
-        const r = await send("/accounts", "POST", {profile: form.profile.value.trim(), name: form.name.value.trim(), env: form.env.value,
-          regions: words(form.regions.value)});
-        await homePage();
-        message($("#home-message"), `Saved ${r.profile}${r.account_id ? ` (${r.account_id})` : ""}.${r.warning ? ` Warning: ${r.warning}` : " Press Sync to download it."}`, Boolean(r.warning));
-      } catch (e) {
-        error.textContent = e.message;
-        error.hidden = false;
-        idleButton(button);
-      }
-    });
     view.querySelectorAll("[data-env]").forEach(select => select.addEventListener("change", async () => {
       try {
         await send(`/accounts/${encodeURIComponent(select.dataset.env)}/meta`, "PUT", {name: select.dataset.name, env: select.value});
