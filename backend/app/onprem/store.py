@@ -195,12 +195,20 @@ def places_of(row):
     return places
 
 
+def account_label(account, names=None):
+    """mc-secureaccess-nonp (123456789012): the name AWS Inventory knows, always with the account number."""
+    name = (names or {}).get(account, "")
+    if not account:
+        return "account not set"
+    return f"{name} ({account})" if name else account
+
+
 def label_of(row, names=None):
     if (row["platform"] or "onprem") == "aws":
         places = places_of(row)
         if not places:
             return ""
-        who = ", ".join((names or {}).get(p["account"]) or p["account"] or "account not set" for p in places)
+        who = ", ".join(account_label(p["account"], names) for p in places)
         regions = sorted({p["region"] for p in places if p["region"]})
         return f"AWS › {who}" + (f" · {', '.join(regions)}" if regions else "")
     return location_label(row["site"], row["zone"])
@@ -478,6 +486,10 @@ def search(q, limit=50):
     for r in rows:
         fields = [("name", r["name"]), ("id", r["slug"]), ("location", label_of(r, names))]
         fields += [("pdf", d) for d in docs.get(r["id"], [])]
+        if r["platform"] == "aws":  # each account by number and by name, and its region, so any of them finds the service
+            for p in places_of(r):
+                fields += [(k, v) for k, v in (("aws account", p["account"]), ("aws account name", names.get(p["account"], "")),
+                                               ("aws region", p["region"])) if v]
         fields += [(path, value) for path, value in diff.flatten(json.loads(r["content"]) if r["content"] else {}, "")]
         text = " ".join(f"{p} {v}" for p, v in fields).lower()
         if not all(w in text for w in words):

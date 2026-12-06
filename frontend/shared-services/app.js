@@ -297,7 +297,8 @@
     }
     view.innerHTML = `<a class="back" href="#/">‹ All services</a>
       <div class="head"><div><p class="mono" style="margin:0 0 4px">${esc(slug)}${copyBtn(slug, "the service id")}</p><h1>${esc(s.name)}</h1>
-        <p><span class="plat plat-${esc(s.platform)}">${esc(s.platform_label)}</span> ${s.location ? `<strong>${esc(s.location.replace(/^AWS › /, ""))}</strong>` : `<span class="chip warn">Location not set</span>`}
+        <p><span class="plat plat-${esc(s.platform)}">${esc(s.platform_label)}</span> ${s.platform === "aws" && s.places.length ? `<span class="acct-list">${s.places.map(p => `<span class="acct"><strong>${esc(p.name || "AWS account")}</strong> <span class="mono">${esc(p.account || "number not set")}</span>${p.account ? copyBtn(p.account, "the account number") : ""}${p.region ? `<span class="svc-zone">${esc(p.region)}</span>` : ""}</span>`).join("")}</span>`
+          : s.location ? `<strong>${esc(s.location.replace(/^AWS › /, ""))}</strong>` : `<span class="chip warn">Location not set</span>`}
           <button type="button" class="link-button" id="loc-open">${s.location ? "Change location" : "Assign location"}</button>
           · Version ${s.version} · uploaded ${esc(when(s.uploaded_at))}${s.data.source_file ? ` · from ${sourceDoc ? `<a href="${API}/documents/${sourceDoc.id}" target="_blank" rel="noopener">${esc(s.data.source_file)}</a>` : esc(s.data.source_file)}` : ""}</p></div>
       </div>
@@ -427,7 +428,7 @@
   const nameParts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
   const railItem = (s, extra = "") => {
     const [title, code] = nameParts(s.name);
-    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).map(p => p.region).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
+    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).flatMap(p => [p.account, p.region]).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
     return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
       <span class="svc-name">${esc(title)}</span>
       <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span>${extra}</a>`;
@@ -437,7 +438,7 @@
     const closed = folded();
     const platformOf = s => !s.location ? "none" : s.platform === "aws" ? "aws" : "onprem";
     // An AWS service sits under each account it lives in.
-    const placesOf = s => s.platform === "aws" ? (s.places.length ? s.places.map(p => p.name || p.account || "Account not set") : ["Account not set"])
+    const placesOf = s => s.platform === "aws" ? (s.places.length ? s.places.map(p => p.name ? `${p.name} · ${p.account}` : p.account || "Account not set") : ["Account not set"])
       : [s.location.split(" › ")[0]];
     const platforms = [["onprem", "On-prem"], ["aws", "AWS"], ["none", "Location not set"]];
     const folder = (key, summary, count, inner, cls) => `<details class="${cls}" data-fold="${esc(key)}"${closed.has(key) ? "" : " open"}>

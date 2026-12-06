@@ -264,6 +264,22 @@ class OnpremInventoryTest(unittest.TestCase):
         self.assertEqual((back["id"], back["duplicate"], back.get("restored")), (doc["id"], False, True))
         self.assertEqual(len(self.client.get(f"{API}/services/apigw").json()["documents"]), 1)
 
+    def test_aws_account_numbers_are_shown_and_searchable(self):
+        from app.onprem import store
+        self.assertEqual(store.account_label("123456789012", {"123456789012": "mc-secureaccess-nonp"}),
+                         "mc-secureaccess-nonp (123456789012)")
+        self.assertEqual(store.account_label("123456789012", {}), "123456789012")
+        ces = {"application": "Central Endpoint Service (CES)", "platform": "aws", "environments": {"prod": {"fqdn": "ces.example.test"}}}
+        self.client.post(f"{API}/upload", json=body(ces))
+        self.client.put(f"{API}/services/ces/location", json={"platform": "aws", "places": [
+            {"account": "111111111111", "region": "us-east-1"}, {"account": "222222222222", "region": "eu-west-1"}]})
+        for q in ("222222222222", "111111111111", "eu-west-1"):
+            found = self.client.get(f"{API}/search?q={q}").json()["results"]
+            self.assertEqual([r["slug"] for r in found], ["ces"], q)
+        hit = self.client.get(f"{API}/search?q=222222222222").json()["results"][0]
+        self.assertTrue(any(m.startswith("aws account = 222222222222") for m in hit["matches"]), hit["matches"])
+        self.assertEqual(self.client.get(f"{API}/search?q=333333333333").json()["results"], [])
+
     def test_search_any_value(self):
         self.client.post(f"{API}/upload", json=body(SAMPLE))
         gw = {"application": "Example Gateway (APIGW)", "environments": {"prod": {"fqdn": "gw.example.test", "ips": ["192.0.2.77"]}}}

@@ -270,3 +270,6 @@ pre.json{margin:0;background:var(--raised);border:1px solid var(--line);border-r
 
 .removed-docs{flex-basis:100%;margin-top:6px;font-size:13px;color:var(--muted)}
 .removed-docs .doc.removed{display:inline-flex;align-items:center;gap:8px;margin:6px 10px 0 0;opacity:.8}
+
+.acct-list{display:inline-flex;flex-wrap:wrap;gap:8px;vertical-align:middle}
+.acct{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid var(--line,#d8dce3);border-radius:8px}
