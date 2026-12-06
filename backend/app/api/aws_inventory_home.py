@@ -197,8 +197,9 @@ def check_meta(name, env):
 
 
 @router.post("/accounts")
-def add_account(body: NewAccount):
-    """aws_inventory.py add: saves the profile; its check reads the account number from AWS."""
+def add_account(body: NewAccount, check: bool = True):
+    """aws_inventory.py add: saves the profile; its check reads the account number from AWS (check=False: save only;
+    the number then comes with the first sync, after the login)."""
     if not PROFILE.fullmatch(body.profile):
         raise HTTPException(400, "A profile name is letters, digits and - _ . @ +.")
     check_meta(body.name, body.env)
@@ -207,7 +208,8 @@ def add_account(body: NewAccount):
         raise HTTPException(400, "Regions look like us-east-1, or all.")
     if inv.sync_status()["running"]:
         raise HTTPException(409, "A sync is running; it saves the account list when it ends. Add the account after it.")
-    said = inv.script("aws_inventory.py", "add", body.profile, *(["--regions", *regions] if regions else []), timeout=180).stdout
+    said = inv.script("aws_inventory.py", "add", body.profile, *([] if check else ["--no-check"]),
+                      *(["--regions", *regions] if regions else []), timeout=180).stdout
     state = ui()
     state["accounts"][body.profile] = {k: v for k, v in (("name", body.name.strip()), ("env", body.env)) if v}
     save_ui(state)
@@ -254,7 +256,7 @@ def add_by_lookup(body: LookupAdd):
         if m["in_inventory"]:
             continue
         try:
-            add_account(NewAccount(profile=m["profile"], env=m["env"], regions=body.regions))
+            add_account(NewAccount(profile=m["profile"], env=m["env"], regions=body.regions), check=False)  # login comes next
             added.append(m["profile"])
         except HTTPException as error:
             failed.append({"profile": m["profile"], "error": str(error.detail)})
