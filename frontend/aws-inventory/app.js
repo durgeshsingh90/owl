@@ -175,11 +175,11 @@
       ${syncStrip(sync)}
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
-        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added and synced.</p></div>
+        <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added, you sign in, and then it is synced.</p></div>
         <form id="lookup-form" class="form-grid three">
           <label class="wide">Account number or name<input name="q" required placeholder="123456789012 or mc-secureaccess-prod" autocomplete="off" class="mono"></label>
           <div class="wide" id="lookup-result" aria-live="polite"></div>
-          <div class="actions wide"><button class="button primary" type="submit" id="lookup-add" disabled>Add and sync</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
+          <div class="actions wide"><button class="button primary" type="submit" id="lookup-add" disabled>Add, sign in and sync</button><button class="button" type="button" id="add-cancel">Cancel</button></div>
         </form>
         <p id="lookup-error" class="error" hidden></p>
       </section>
@@ -223,7 +223,7 @@
           <td class="mono">${esc(m.account_id || "number read on first login")}</td>
           <td>${m.in_inventory ? `<span class="chip ok">Already added</span>` : `<span class="chip warn">Will be added</span>`}</td></tr>`).join("")}</tbody></table></div>`;
       addButton.disabled = !todo;
-      addButton.textContent = todo ? `Add and sync ${plural(todo, "account")}` : "All of them are added";
+      addButton.textContent = todo ? `Add, sign in and sync ${plural(todo, "account")}` : "All of them are added";
     };
     const look = async () => {
       const q = lookup.q.value.trim();
@@ -240,11 +240,19 @@
       try {
         const r = await send("/accounts/lookup", "POST", {q: lookup.q.value.trim(), regions: []});
         if (r.added.length) {
-          try { await send("/sync", "POST", {profiles: r.added}); location.hash = "#/sync"; return; }
-          catch (e) { /* accounts are added; Sync can be pressed by hand */ }
+          // Signing in comes first: the sync needs a live session for each account.
+          addButton.textContent = "Signing in… finish it in the login window";
+          try {
+            await send("/login", "POST", {profiles: r.added});
+            let status;
+            do { await new Promise(res => setTimeout(res, 2000)); status = await get("/login"); } while (status.running);
+            const ok = r.added.filter(p => ((status.profiles || {})[p] || {}).status === "ok");
+            if (ok.length) { await send("/sync", "POST", {profiles: ok}); location.hash = "#/sync"; return; }
+            r.failed.push({profile: r.added.join(", "), error: status.message || "login did not succeed"});
+          } catch (e) { r.failed.push({profile: r.added.join(", "), error: e.message}); }
         }
         await homePage();
-        message($("#home-message"), `Added ${plural(r.added.length, "account")}${r.added.length ? ": " + r.added.join(", ") : ""}.${r.failed.length ? " Could not add " + r.failed.map(x => `${x.profile} (${x.error})`).join("; ") + "." : " Press Sync to download them."}`, Boolean(r.failed.length));
+        message($("#home-message"), `Added ${plural(r.added.length, "account")}${r.added.length ? ": " + r.added.join(", ") : ""}.${r.failed.length ? " Not completed: " + r.failed.map(x => `${x.profile} (${x.error})`).join("; ") + "." : " Press Sync to download them."}`, Boolean(r.failed.length));
       } catch (e) {
         error.textContent = e.message;
         error.hidden = false;
