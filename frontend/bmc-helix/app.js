@@ -822,26 +822,27 @@
         const notes = envs.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
         return `<div class="table-box"><table class="found shared-link"><thead><tr><th></th>${envs.map(e => `<th>${esc(data.env_labels[e])}</th>`).join("")}</tr></thead><tbody>
           ${rows("Source · the project", [["AWS account number", src("account_id")], ["VPC id", src("vpc_id")], ["Region", src("region")]])}
-          ${rows(`Destination · ${esc(svc.key)}`, [["AWS account number", dest("account_id")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
+          ${rows(`Destination · ${esc(svc.key)}`, [["AWS account number", dest("account_id")], ["Profile", dest("profile")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
             ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
       };
-      const accts = inv.accounts || [];
-      const pick = (d, e) => `<select name="acct_${e}" aria-label="${esc(d.key)} ${esc(data.env_labels[e])} account"><option value="">— none —</option>${accts.map(a =>
-        `<option value="${esc(a.account_id)}"${(d.accounts || {})[e] === a.account_id ? " selected" : ""}>${esc(a.name || a.profile || a.account_id)} · ${esc(a.account_id)}</option>`).join("")}</select>`;
-      const editor = d => `<fieldset class="dest-edit" data-dest><legend><input type="text" name="name" value="${esc(d.key)}" aria-label="Destination name" placeholder="Name, e.g. the shared service" style="min-width:220px"></legend>
-        <div class="form-grid">${data.envs.map(e => `<label class="field">${esc(data.env_labels[e])}${pick(d, e)}</label>`).join("")}</div>
+      // The profile bases in AWS Inventory: mc-spm-edge-site for mc-spm-edge-site-nonp and mc-spm-edge-site-prod.
+      const bases = [...new Set((inv.accounts || []).map(a => a.profile || "").filter(n => /-(nonp|prod)$/i.test(n)).map(n => n.replace(/-(nonp|prod)$/i, "")))].sort();
+      const editor = d => `<fieldset class="dest-edit" data-dest><div class="form-grid">
+          <label class="field">Name<input type="text" name="name" value="${esc(d.key)}" autocomplete="off" placeholder="SPM"></label>
+          <label class="field">AWS account profile<input type="text" name="base" list="dest-bases" value="${esc(d.base || "")}" autocomplete="off" placeholder="mc-spm-edge-site"></label></div>
+        <p class="muted" style="margin:0">Uses <span class="mono">${esc(d.base || "…")}-nonp</span> for Dev and Stage, <span class="mono">${esc(d.base || "…")}-prod</span> for MTF and Prod.</p>
         <button type="button" class="button small danger" data-remove-dest>Remove</button></fieldset>`;
-      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › destinations</h2>
-        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destination: an AWS account you pick from AWS Inventory for each environment; its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the destinations this project picked under Shared services involved." : ""}</p></div>
+      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
+        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destination: the shared service's account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
-        ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked any of these under “Shared services involved”; all are shown.</p>` : ""}
-        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("") || `<p class="muted">No destinations yet. Add one below and pick its AWS account for each environment.</p>`}
-        <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit destinations</summary>
+        ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
+        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("") || `<p class="muted">No shared services yet. Add one below.</p>`}
+        <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit shared services</summary>
           <form class="form" id="dest-form" style="margin-top:10px">${data.services.map(editor).join("")}
-            <div class="actions"><button type="button" class="button small" id="dest-add">Add a destination</button>
-              <button type="submit" class="button small primary">Save destinations</button><span class="form-message" id="dest-msg"></span></div></form>
-          <template id="dest-template">${editor({key: "", accounts: {}})}</template></details></section>`;
+            <div class="actions"><button type="button" class="button small" id="dest-add">Add a shared service</button>
+              <button type="submit" class="button small primary">Save</button><span class="form-message" id="dest-msg"></span></div></form>
+          <datalist id="dest-bases">${bases.map(b => `<option value="${esc(b)}">`).join("")}</datalist><template id="dest-template">${editor({key: "", base: ""})}</template></details></section>`;
     }
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
 
@@ -873,7 +874,7 @@
         event.preventDefault();
         const msg = $("#dest-msg");
         const destinations = [...destForm.querySelectorAll("[data-dest]")].map(f => ({name: f.querySelector('[name="name"]').value.trim(),
-          accounts: Object.fromEntries([...f.querySelectorAll('select[name^="acct_"]')].map(x => [x.name.slice(5), x.value]).filter(([, v]) => v))})).filter(d => d.name);
+          base: f.querySelector('[name="base"]').value.trim()})).filter(d => d.name);
         try { await call("/shared-destinations", "PUT", {destinations}); route(); }
         catch (e) { msg.className = "form-message error"; msg.textContent = e.message; }
       });

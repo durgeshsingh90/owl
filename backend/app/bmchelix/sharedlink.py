@@ -1,7 +1,7 @@
 """Source and destination of a project's connection to a shared service in AWS (SPM, SAS, ...), for one environment.
 
 Source: the project's own AWS account for that environment (account number, VPC, region), as saved with the project.
-Destination: the Shared Services AWS service (its account for that environment), and what AWS Inventory holds for that
+Destination: the shared service's nonp (dev, stage) or prod (MTF, prod) account in AWS Inventory, and what it holds for that
 account: the VPC endpoint service the project connects to (its name), the VPC behind it, its DNS name and its port.
 Everything is read; nothing is written, and nothing here calls AWS.
 """
@@ -12,7 +12,10 @@ from contextlib import closing
 
 from app.bmchelix import catalog
 
-KEY = "shared_destinations"  # [{name, accounts: {env: account_id}}], saved in BMC Helix's settings
+KEY = "shared_destinations"  # [{name, base}], saved in BMC Helix's settings
+# Development and stage run in the "nonp" account of a shared service, MTF and production in its "prod" account.
+ACCOUNT_OF_ENV = {"dev": "nonp", "stage": "nonp", "mtf": "prod", "prod": "prod"}
+DEFAULTS = [{"name": "SPM", "base": "mc-spm-edge-site"}, {"name": "SAS", "base": "mc-secureaccess"}]
 
 
 def matches(key, *names):
@@ -22,23 +25,29 @@ def matches(key, *names):
 
 
 def destinations():
+    """The shared services shown: what was saved, else SPM and SAS."""
     from app.bmchelix import store
 
-    value = store.settings().get(KEY) or []
-    return value if isinstance(value, list) else []
+    value = store.settings().get(KEY)
+    return value if isinstance(value, list) else [dict(d) for d in DEFAULTS]
 
 
 def clean(items):
-    """The destinations as saved: a name and, per environment, an AWS account number from AWS Inventory (or none)."""
+    """The destinations as saved: a name, and the profile base its accounts are named after (mc-spm-edge-site for
+    mc-spm-edge-site-nonp and mc-spm-edge-site-prod)."""
     out, seen = [], set()
     for item in items or []:
         name = " ".join(str(item.get("name", "")).split())[:60]
+        base = str(item.get("base", "")).strip()[:120]
         if not name or name.lower() in seen:
             continue
         seen.add(name.lower())
-        out.append({"name": name, "accounts": {e: str((item.get("accounts") or {}).get(e, "")).strip()
-                                               for e in catalog.ENVS if re.fullmatch(r"\d{12}", str((item.get("accounts") or {}).get(e, "")).strip())}})
+        out.append({"name": name, "base": base})
     return out
+
+
+def profile_of(dest, env):
+    return f"{dest.get('base', '')}-{ACCOUNT_OF_ENV[env]}" if dest.get("base") else ""
 
 
 def endpoint_services(account_id, region=""):
@@ -88,24 +97,25 @@ def _endpoint_services(db, account_id, region):
 
 
 def destination(dest, env):
-    """One destination for one environment: the AWS account picked for it, and what AWS Inventory holds for that
-    account (its VPC endpoint services with VPC, DNS name, ports and service name)."""
+    """One shared service for one environment: its nonp or prod account in AWS Inventory (dev and stage: nonp, MTF and
+    prod: prod), and what the inventory holds for that account (VPC endpoint services with VPC, DNS name, ports, name)."""
     from app.bmchelix import inventory
 
-    account = (dest.get("accounts") or {}).get(env, "")
-    base = {"service": dest["name"], "name": dest["name"], "env": env, "account_id": account}
-    if not account:
-        return {**base, "note": f"No AWS account picked for {catalog.ENV_LABELS.get(env, env)}."}
-    known = inventory.aws_account(account)
+    profile = profile_of(dest, env)
+    base = {"service": dest["name"], "name": dest["name"], "env": env, "profile": profile, "account_id": ""}
+    if not profile:
+        return {**base, "note": f"No profile base set for {dest['name']}."}
+    known = next((a for a in inventory.aws_accounts()["accounts"] if (a.get("profile") or "").lower() == profile.lower()), None)
     if known is None:
-        return {**base, "endpoints": [], "note": f"Account {account} is not in AWS Inventory."}
+        return {**base, "endpoints": [], "note": f"{profile} is not in AWS Inventory."}
+    account = known["account_id"]
     found = endpoint_services(account, "")
-    out = {**base, "profile": known.get("profile", ""), "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
+    out = {**base, "account_id": account, "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
            "endpoints": found or []}
     if found is None:
         out["note"] = "AWS Inventory has no database yet; sync it."
     elif not found:
-        out["note"] = f"AWS Inventory has no VPC endpoint service for {account}; sync that account."
+        out["note"] = f"AWS Inventory has no VPC endpoint service for {profile}; sync that account."
     return out
 
 
@@ -132,7 +142,7 @@ def build(project):
     out = []
     for dest in destinations():
         out.append({"key": dest["name"], "picked": bool(project) and matches(dest["name"], *picked_names),
-                    "accounts": dest.get("accounts") or {},
+                    "base": dest.get("base", ""),
                     "envs": {env: {"source": source(project, env) if project else None, "destination": destination(dest, env)}
                              for env in catalog.ENVS}})
     return out

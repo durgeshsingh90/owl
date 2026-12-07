@@ -686,7 +686,7 @@ def delete_rule(rule_id: str):
 
 class Destination(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    accounts: dict[str, str] = {}  # env -> AWS account number picked from AWS Inventory
+    base: str = Field("", max_length=120)  # the profile base: mc-spm-edge-site for mc-spm-edge-site-nonp / -prod
 
 
 class Destinations(BaseModel):
@@ -695,17 +695,10 @@ class Destinations(BaseModel):
 
 @router.put("/shared-destinations")
 def save_shared_destinations(value: Destinations):
-    """The destinations shown on AWS > Shared services: a name and an AWS Inventory account per environment."""
+    """The shared services shown on AWS > Shared services: a name and the profile base of its nonp and prod accounts."""
     from app.bmchelix import sharedlink
 
     store.ensure()
-    for d in value.destinations:
-        bad = [e for e in d.accounts if e not in catalog.ENVS]
-        if bad:
-            raise HTTPException(400, f"Not an environment: {', '.join(bad)}.")
-        for e, a in d.accounts.items():
-            if a and not re.fullmatch(r"\d{12}", a.strip()):
-                raise HTTPException(400, f"{d.name} {catalog.ENV_LABELS[e]}: an AWS account number is 12 digits.")
     items = sharedlink.clean([d.model_dump() for d in value.destinations])
     store.save_settings({sharedlink.KEY: items})
     return {"destinations": items}
@@ -713,8 +706,9 @@ def save_shared_destinations(value: Destinations):
 
 @router.get("/shared-links")
 def shared_links(project_id: int | None = None):
-    """AWS -> Shared services: the project's source (account, VPC, region) and each destination (account, VPC, DNS name, port, VPC endpoint service name) for every environment, read from the project,
-    Shared Services and AWS Inventory. Without a project only the destinations are filled in."""
+    """AWS -> Shared services (SPM, SAS): the project's source (account, VPC, region) and each shared service's destination
+    (account, VPC, DNS name, port, VPC endpoint service name) for every environment, read from the project and AWS
+    Inventory. Without a project only the destinations are filled in."""
     from app.bmchelix import sharedlink
 
     store.ensure()

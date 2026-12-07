@@ -96,20 +96,19 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(data["zones"][1]["zones"], ["EZ1", "EZ2", "EZ3"])
         self.assertEqual(data["settings"]["summary_words"], 80)
 
-    def test_shared_destinations_are_picked_and_the_source_comes_from_the_project(self):
+    def test_spm_and_sas_are_shown_with_the_projects_source(self):
         pid = self.create()["project"]["id"]
-        self.assertEqual(self.client.get(f"{API}/shared-links").json()["services"], [])
-        saved = self.client.put(f"{API}/shared-destinations", json={"destinations": [{"name": "Hub", "accounts": {"dev": STAGE, "prod": ""}}]})
-        self.assertEqual(saved.json()["destinations"], [{"name": "Hub", "accounts": {"dev": STAGE}}])
         data = self.client.get(f"{API}/shared-links", params={"project_id": pid}).json()
-        self.assertEqual([s["key"] for s in data["services"]], ["Hub"])
+        self.assertEqual([s["key"] for s in data["services"]], ["SPM", "SAS"])  # the defaults
         dev = data["services"][0]["envs"]["dev"]
         self.assertEqual((dev["source"]["account_id"], dev["source"]["vpc_id"], dev["source"]["region"]), (DEV, f"vpc-{DEV[:4]}", "eu-west-1"))
-        self.assertEqual(dev["destination"]["account_id"], STAGE)
-        self.assertIn("No AWS account picked", data["services"][0]["envs"]["stage"]["destination"]["note"])
+        self.assertEqual(dev["destination"]["profile"], "mc-spm-edge-site-nonp")
+        self.assertEqual(data["services"][1]["envs"]["prod"]["destination"]["profile"], "mc-secureaccess-prod")
         self.assertIsNone(self.client.get(f"{API}/shared-links").json()["services"][0]["envs"]["dev"]["source"])
         self.assertEqual(self.client.get(f"{API}/shared-links", params={"project_id": 99}).status_code, 404)
-        self.assertEqual(self.client.put(f"{API}/shared-destinations", json={"destinations": [{"name": "X", "accounts": {"dev": "12"}}]}).status_code, 400)
+        saved = self.client.put(f"{API}/shared-destinations", json={"destinations": [{"name": "Hub", "base": "mc-hub"}]}).json()
+        self.assertEqual(saved["destinations"], [{"name": "Hub", "base": "mc-hub"}])
+        self.assertEqual([s["key"] for s in self.client.get(f"{API}/shared-links").json()["services"]], ["Hub"])
 
     def test_new_project_is_ready_for_dev_only(self):
         data = self.create()
