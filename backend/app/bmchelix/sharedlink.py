@@ -7,39 +7,38 @@ Everything is read; nothing is written, and nothing here calls AWS.
 """
 import json
 import re
+import sqlite3
 from contextlib import closing
 
-from app import aws_config
 from app.bmchelix import catalog
 
-SERVICES = ("SPM", "SAS")
+KEY = "shared_destinations"  # [{name, accounts: {env: account_id}}], saved in BMC Helix's settings
 
 
 def matches(key, *names):
-    """True when a service name or id holds the word key (spm, sas), not as a part of another word."""
-    pattern = re.compile(rf"(?<![a-z0-9]){re.escape(key.lower())}(?![a-z0-9])")
-    return any(pattern.search(str(n or "").lower()) for n in names)
+    """True when a destination's name is one of the names, or a word of one (spm in "Mc SPM service")."""
+    pattern = re.compile(rf"(?<![a-z0-9]){re.escape(str(key).lower())}(?![a-z0-9])")
+    return bool(str(key).strip()) and any(pattern.search(str(n or "").lower()) for n in names)
 
 
-def aws_services(key):
-    """Shared Services AWS services that are the shared service `key`: [{slug, name, places}]."""
-    from app.onprem import store as onprem
+def destinations():
+    from app.bmchelix import store
 
-    out = []
-    try:
-        rows = onprem.services()
-    except Exception:  # noqa: BLE001
-        return out
-    for s in rows:
-        if s.get("platform") == "aws" and matches(key, s["slug"], s["name"]):
-            full = onprem.service(s["slug"]) or {}
-            out.append({"slug": s["slug"], "name": s["name"], "places": full.get("places") or []})
+    value = store.settings().get(KEY) or []
+    return value if isinstance(value, list) else []
+
+
+def clean(items):
+    """The destinations as saved: a name and, per environment, an AWS account number from AWS Inventory (or none)."""
+    out, seen = [], set()
+    for item in items or []:
+        name = " ".join(str(item.get("name", "")).split())[:60]
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        out.append({"name": name, "accounts": {e: str((item.get("accounts") or {}).get(e, "")).strip()
+                                               for e in catalog.ENVS if re.fullmatch(r"\d{12}", str((item.get("accounts") or {}).get(e, "")).strip())}})
     return out
-
-
-def env_of_place(place):
-    word = place.get("env") or aws_config.split_name(place.get("profile") or "")[1]
-    return aws_config.env_of(word) or (word if word in catalog.ENVS else "")
 
 
 def endpoint_services(account_id, region=""):
@@ -49,6 +48,13 @@ def endpoint_services(account_id, region=""):
     db, _ = inventory._aws_db()
     if db is None:
         return None
+    try:
+        return _endpoint_services(db, account_id, region)
+    except sqlite3.Error:  # an inventory written by an older version has no such table or column: nothing to show
+        return []
+
+
+def _endpoint_services(db, account_id, region):
     with closing(db):
         services = db.execute("SELECT region, resource_id, name, data FROM resources WHERE account_id = ? AND type = 'ec2/vpc_endpoint_services' "
                               "ORDER BY region, resource_id", (account_id,)).fetchall()
@@ -81,23 +87,22 @@ def endpoint_services(account_id, region=""):
     return out
 
 
-def destination(key, env):
-    """One shared service's destination for one environment: the Shared Services account and its endpoint services."""
-    services = aws_services(key)
-    if not services:
-        return {"service": key, "found": False, "note": f"No AWS service named {key} in Shared Services. Add it there first."}
-    places = [(s, p) for s in services for p in s["places"] if env_of_place(p) == env]
-    if not places:
-        return {"service": key, "found": True, "slug": services[0]["slug"], "name": services[0]["name"],
-                "note": f"{services[0]['name']} has no account for {catalog.ENV_LABELS.get(env, env)} in Shared Services."}
-    service, place = places[0]
-    account, region = place.get("account", ""), place.get("region", "")
-    found = endpoint_services(account, "") if account else None
-    out = {"service": key, "found": True, "slug": service["slug"], "name": service["name"], "env": env, "account_id": account,
-           "profile": place.get("profile", ""), "region": region, "endpoints": found or []}
+def destination(dest, env):
+    """One destination for one environment: the AWS account picked for it, and what AWS Inventory holds for that
+    account (its VPC endpoint services with VPC, DNS name, ports and service name)."""
+    from app.bmchelix import inventory
+
+    account = (dest.get("accounts") or {}).get(env, "")
+    base = {"service": dest["name"], "name": dest["name"], "env": env, "account_id": account}
     if not account:
-        out["note"] = "The account number is not known yet; read the AWS config again on the service."
-    elif found is None:
+        return {**base, "note": f"No AWS account picked for {catalog.ENV_LABELS.get(env, env)}."}
+    known = inventory.aws_account(account)
+    if known is None:
+        return {**base, "endpoints": [], "note": f"Account {account} is not in AWS Inventory."}
+    found = endpoint_services(account, "")
+    out = {**base, "profile": known.get("profile", ""), "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
+           "endpoints": found or []}
+    if found is None:
         out["note"] = "AWS Inventory has no database yet; sync it."
     elif not found:
         out["note"] = f"AWS Inventory has no VPC endpoint service for {account}; sync that account."
@@ -113,8 +118,8 @@ def source(project, env):
 
 
 def build(project):
-    """Per shared service (SPM, SAS) and environment: the project's source and the destination; picked says whether the
-    project picked that shared service (Shared services involved)."""
+    """Per destination and environment: the project's source and the destination; picked says whether the project
+    picked a shared service of that name (Shared services involved)."""
     picked_names = []
     try:
         from app.bmchelix import inventory
@@ -125,8 +130,9 @@ def build(project):
     except Exception:  # noqa: BLE001
         pass
     out = []
-    for key in SERVICES:
-        out.append({"key": key, "picked": bool(project) and matches(key, *picked_names),
-                    "envs": {env: {"source": source(project, env) if project else None, "destination": destination(key, env)}
+    for dest in destinations():
+        out.append({"key": dest["name"], "picked": bool(project) and matches(dest["name"], *picked_names),
+                    "accounts": dest.get("accounts") or {},
+                    "envs": {env: {"source": source(project, env) if project else None, "destination": destination(dest, env)}
                              for env in catalog.ENVS}})
     return out

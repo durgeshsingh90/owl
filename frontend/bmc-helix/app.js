@@ -807,7 +807,8 @@
       const pid = params.has("project") ? params.get("project") : (() => { try { return localStorage.getItem("bmc-link-project") || ""; } catch (e) { return ""; } })();
       const chosen = mine.some(p => String(p.id) === String(pid)) ? pid : "";
       try { localStorage.setItem("bmc-link-project", chosen); } catch (e) { /* optional */ }
-      const data = await call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`);
+      const [data, inv] = await Promise.all([call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`),
+        call("/inventory/aws/accounts").catch(() => ({accounts: []}))]);
       const picked = data.services.filter(x => x.picked);
       const shown = chosen && picked.length ? picked : data.services;
       const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
@@ -825,11 +826,22 @@
             ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
       };
-      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
-        <p class="muted" style="margin:2px 0 0">The project's source and the shared service's destination, read from the project, Shared Services and AWS Inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
+      const accts = inv.accounts || [];
+      const pick = (d, e) => `<select name="acct_${e}" aria-label="${esc(d.key)} ${esc(data.env_labels[e])} account"><option value="">— none —</option>${accts.map(a =>
+        `<option value="${esc(a.account_id)}"${(d.accounts || {})[e] === a.account_id ? " selected" : ""}>${esc(a.name || a.profile || a.account_id)} · ${esc(a.account_id)}</option>`).join("")}</select>`;
+      const editor = d => `<fieldset class="dest-edit" data-dest><legend><input type="text" name="name" value="${esc(d.key)}" aria-label="Destination name" placeholder="Name, e.g. the shared service" style="min-width:220px"></legend>
+        <div class="form-grid">${data.envs.map(e => `<label class="field">${esc(data.env_labels[e])}${pick(d, e)}</label>`).join("")}</div>
+        <button type="button" class="button small danger" data-remove-dest>Remove</button></fieldset>`;
+      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › destinations</h2>
+        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destination: an AWS account you pick from AWS Inventory for each environment; its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the destinations this project picked under Shared services involved." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
-        ${chosen && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("")}</section>`;
+        ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked any of these under “Shared services involved”; all are shown.</p>` : ""}
+        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("") || `<p class="muted">No destinations yet. Add one below and pick its AWS account for each environment.</p>`}
+        <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit destinations</summary>
+          <form class="form" id="dest-form" style="margin-top:10px">${data.services.map(editor).join("")}
+            <div class="actions"><button type="button" class="button small" id="dest-add">Add a destination</button>
+              <button type="submit" class="button small primary">Save destinations</button><span class="form-message" id="dest-msg"></span></div></form>
+          <template id="dest-template">${editor({key: "", accounts: {}})}</template></details></section>`;
     }
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
 
@@ -852,6 +864,20 @@
             <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
       </section>`;
 
+    const destForm = $("#dest-form");
+    if (destForm) {
+      const wire = root => root.querySelectorAll("[data-remove-dest]").forEach(b => { b.onclick = () => b.closest("[data-dest]").remove(); });
+      wire(destForm);
+      $("#dest-add").addEventListener("click", () => { destForm.querySelector(".actions").before($("#dest-template").content.cloneNode(true)); wire(destForm); });
+      destForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        const msg = $("#dest-msg");
+        const destinations = [...destForm.querySelectorAll("[data-dest]")].map(f => ({name: f.querySelector('[name="name"]').value.trim(),
+          accounts: Object.fromEntries([...f.querySelectorAll('select[name^="acct_"]')].map(x => [x.name.slice(5), x.value]).filter(([, v]) => v))})).filter(d => d.name);
+        try { await call("/shared-destinations", "PUT", {destinations}); route(); }
+        catch (e) { msg.className = "form-message error"; msg.textContent = e.message; }
+      });
+    }
     const linkSelect = $("#link-project");
     if (linkSelect) linkSelect.addEventListener("change", () => { location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
     view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {

@@ -29,39 +29,48 @@ def inventory_db():
     return db
 
 
-SERVICE = [{"slug": "spm", "name": "SPM", "places": [
-    {"env": "dev", "account": SPM_DEV, "region": "eu-west-1", "profile": "mc-spm-dev"},
-    {"env": "prod", "account": SPM_PROD, "region": "eu-west-1", "profile": "mc-spm-prod"}]}]
+DEST = {"name": "SPM", "accounts": {"dev": SPM_DEV}}
 PROJECT = {"id": 1, "name": "Pay", "onprem_services": ["spm"], "cloud_accounts": [
     {"env": "dev", "cloud": "aws", "account_id": APP_DEV, "account_name": "pay-dev", "region": "eu-west-1", "network_id": "vpc-app1"}]}
+KNOWN = {SPM_DEV: {"account_id": SPM_DEV, "name": "mc-spm-dev", "profile": "mc-spm-dev", "regions": ["eu-west-1"]}}
 
 
 class SharedLinkTest(unittest.TestCase):
-    def run_with(self, fn):
-        with patch.object(sharedlink, "aws_services", side_effect=lambda key: SERVICE if key == "SPM" else []), \
+    def run_with(self, fn, dests=(DEST,)):
+        with patch.object(sharedlink, "destinations", return_value=list(dests)), \
+                patch("app.bmchelix.inventory.aws_account", side_effect=lambda a: KNOWN.get(a)), \
                 patch("app.bmchelix.inventory._aws_db", side_effect=lambda: (inventory_db(), "x")):
             return fn()
 
-    def test_destination_comes_from_the_service_account_and_the_inventory(self):
-        d = self.run_with(lambda: sharedlink.destination("SPM", "dev"))
+    def test_destination_is_the_account_picked_and_what_the_inventory_holds(self):
+        d = self.run_with(lambda: sharedlink.destination(DEST, "dev"))
         self.assertEqual((d["account_id"], d["region"]), (SPM_DEV, "eu-west-1"))
         e = d["endpoints"][0]
         self.assertEqual((e["vpc_id"], e["dns_name"], e["ports"], e["endpoint_service_name"]),
                          ("vpc-spm1", "spm.example.invalid", [443, 8443], "com.amazonaws.vpce.eu-west-1.vpce-svc-1"))
 
-    def test_environment_without_an_account_or_inventory_says_so(self):
-        self.assertIn("no account for Stage", self.run_with(lambda: sharedlink.destination("SPM", "stage"))["note"])
-        self.assertIn("no VPC endpoint service", self.run_with(lambda: sharedlink.destination("SPM", "prod"))["note"])
-        self.assertFalse(self.run_with(lambda: sharedlink.destination("SAS", "dev"))["found"])
+    def test_missing_pieces_are_said(self):
+        self.assertIn("No AWS account picked for Stage", self.run_with(lambda: sharedlink.destination(DEST, "stage"))["note"])
+        other = {"name": "X", "accounts": {"dev": SPM_PROD}}
+        self.assertIn("not in AWS Inventory", self.run_with(lambda: sharedlink.destination(other, "dev"))["note"])
+        KNOWN[SPM_PROD] = {"account_id": SPM_PROD, "name": "p", "profile": "p", "regions": []}
+        try:
+            self.assertIn("no VPC endpoint service", self.run_with(lambda: sharedlink.destination(other, "dev"))["note"])
+        finally:
+            KNOWN.pop(SPM_PROD)
 
-    def test_source_is_the_projects_own_account_and_the_picked_service_is_marked(self):
-        built = self.run_with(lambda: {s["key"]: s for s in sharedlink.build(PROJECT)})
+    def test_source_is_the_projects_account_and_a_destination_is_picked_by_name(self):
+        built = self.run_with(lambda: {s["key"]: s for s in sharedlink.build(PROJECT)}, (DEST, {"name": "Other", "accounts": {}}))
         self.assertEqual(built["SPM"]["envs"]["dev"]["source"], {"env": "dev", "account_id": APP_DEV, "account_name": "pay-dev",
                                                                  "vpc_id": "vpc-app1", "region": "eu-west-1"})
         self.assertTrue(built["SPM"]["picked"])
-        self.assertFalse(built["SAS"]["picked"])
+        self.assertFalse(built["Other"]["picked"])
         self.assertIn("No AWS account", built["SPM"]["envs"]["stage"]["source"]["note"])
-        self.assertTrue(sharedlink.matches("spm", "Mc SPM service") and not sharedlink.matches("spm", "spmx"))
+        self.assertTrue(sharedlink.matches("spm", "Mc SPM service") and not sharedlink.matches("spm", "spmx") and not sharedlink.matches("", "x"))
+
+    def test_clean_keeps_a_name_and_valid_account_numbers(self):
+        got = sharedlink.clean([{"name": " SPM  ", "accounts": {"dev": SPM_DEV, "prod": "abc", "x": SPM_DEV}}, {"name": "spm"}, {"name": ""}])
+        self.assertEqual(got, [{"name": "SPM", "accounts": {"dev": SPM_DEV}}])
 
 
 if __name__ == "__main__":
