@@ -282,3 +282,15 @@ table.found th{text-align:left;font-weight:600;color:var(--muted);padding:4px 12
 table.found td{padding:6px 12px 6px 0;vertical-align:middle}
 table.found tr.match td:first-child{font-weight:700}
 .env-pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px}
+
+/* multi-select of AWS accounts */
+.multi { position: relative; display: inline-block; min-width: 320px; }
+.multi-panel { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: min(560px, 90vw); background: var(--surface, #fff);
+  border: 1px solid var(--border, #d0d7de); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.multi-panel[hidden] { display: none; }
+.multi-actions { display: flex; gap: 8px; }
+.multi-list { max-height: 300px; overflow: auto; display: flex; flex-direction: column; }
+.multi-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.multi-row[hidden] { display: none; }
+.multi-row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+.multi-row small { display: block; }

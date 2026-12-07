@@ -173,6 +173,37 @@ def add_aws_service(value: AwsService):
     return {"slug": slug, **found}
 
 
+class AwsPick(BaseModel):
+    name: str = Field("", max_length=120)
+    profiles: list[str] = Field(min_length=1, max_length=50)  # AWS Inventory accounts, by profile
+
+
+@router.post("/aws/services/accounts")
+def add_aws_service_from_accounts(value: AwsPick):
+    """Creates (or re-links) an AWS shared service from accounts picked in AWS Inventory: one place per account."""
+    from app import aws_config
+    from app.api import aws_inventory, aws_inventory_home as home
+
+    settings, remembered = aws_inventory.saved()
+    state = home.ui()
+    unknown = [p for p in value.profiles if p not in remembered]
+    if unknown:
+        raise HTTPException(404, f"Not in AWS Inventory: {', '.join(unknown)}.")
+    members = []
+    for profile in dict.fromkeys(value.profiles):
+        entry = remembered[profile]
+        base, word = aws_config.split_name(profile)
+        members.append({"profile": profile, "account_id": entry.get("account_id") or "",
+                        "region": next((r for r in home.regions_of(entry, settings) if r != "all"), settings.get("global_region", "")),
+                        "env_word": word or home.meta(state, profile)["env"] or "", "env": home.meta(state, profile)["env"] or ""})
+    first_base = aws_config.split_name(value.profiles[0])[0] or value.profiles[0]
+    try:
+        slug = store.link_aws_service(value.name.strip() or first_base, members)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return {"slug": slug, "accounts": len(members)}
+
+
 def family_query(slug):
     s = store.service(slug)
     if s is None or s["platform"] != "aws":

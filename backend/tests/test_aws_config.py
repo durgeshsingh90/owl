@@ -107,6 +107,19 @@ class AwsConfigTest(unittest.TestCase):
         self.assertEqual(sorted(a[1] for a in calls), ["mc-secureaccess-prod", "mc-secureaccess-work"])
         self.assertEqual(self.client.post("/api/aws-inventory/accounts/lookup", json={"q": "nope"}).status_code, 404)
 
+    def test_shared_service_from_accounts_picked_in_the_inventory(self):
+        api = "/api/onprem-inventory"
+        inv.write_json(Path(self.tmp) / "aws_accounts.json", {"settings": {"global_region": "us-east-1"}, "accounts": {
+            "mc-secureaccess-dev": {"account_id": DEV, "regions": ["eu-west-1"]},
+            "payments-prod": {"account_id": OTHER, "regions": "all"}}})
+        r = self.client.post(f"{api}/aws/services/accounts", json={"name": "Mixed", "profiles": ["mc-secureaccess-dev", "payments-prod"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        s = self.client.get(f"{api}/services/{r.json()['slug']}").json()
+        self.assertEqual([(p["profile"], p["account"], p["region"]) for p in s["places"]],
+                         [("mc-secureaccess-dev", DEV, "eu-west-1"), ("payments-prod", OTHER, "us-east-1")])
+        self.assertEqual(self.client.post(f"{api}/aws/services/accounts", json={"profiles": ["nope"]}).status_code, 404)
+        self.assertEqual(self.client.post(f"{api}/aws/services/accounts", json={"profiles": []}).status_code, 422)
+
     def test_shared_service_from_a_number_is_linked_to_every_environment(self):
         api = "/api/onprem-inventory"
         r = self.client.post(f"{api}/aws/services", json={"q": DEV, "name": "Secure Access (mc-secureaccess)"})

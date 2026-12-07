@@ -139,42 +139,58 @@
   // One or many files: each is previewed (new, changed, identical, or an error) before anything is saved.
   // An AWS shared service is not uploaded: give its account number or name, and ~/.aws/config says the rest.
   async function addAwsPage() {
+    const inv = await fetch("/api/aws-inventory/home", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null);
+    const accts = (inv && inv.accounts) || [];
     view.innerHTML = `<a class="back" href="#/">‹ All services</a>
-      <div class="head"><div><h1>Add an AWS shared service</h1><p>Give an account number or a name such as <span class="mono">mc-secureaccess-prod</span>. It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is linked, with AWS Inventory too. Nothing is uploaded.</p></div></div>
+      <div class="head"><div><h1>Add an AWS shared service</h1><p>Pick one or more of the accounts in AWS Inventory. Nothing is uploaded; the service is made of the accounts you pick.</p></div></div>
       <form class="card" id="aws-form" style="max-width:760px">
-        <label class="field">Account number or name<input type="text" name="q" class="mono" required autocomplete="off" placeholder="123456789012 or mc-secureaccess-prod"></label>
-        <div id="aws-found" aria-live="polite"></div>
-        <label class="field">Service name <small class="muted">optional; the shared part of the profile names if empty</small><input type="text" name="name" autocomplete="off" placeholder="e.g. Secure Access (mc-secureaccess)"></label>
+        <div class="field"><span>Accounts</span>
+          <div class="multi" id="multi">
+            <button type="button" class="button multi-btn" id="multi-btn" aria-haspopup="listbox" aria-expanded="false">Select accounts ▾</button>
+            <div class="multi-panel" id="multi-panel" hidden>
+              <input type="search" id="multi-q" placeholder="Filter by name, profile or number" autocomplete="off" aria-label="Filter accounts">
+              <div class="multi-actions"><button type="button" class="button small" id="multi-all">Select all shown</button><button type="button" class="button small" id="multi-none">Clear</button></div>
+              <div class="multi-list" role="listbox" aria-multiselectable="true">${accts.length ? accts.map(a => `<label class="multi-row" data-text="${esc([a.name, a.alias, a.profile, a.account_id].join(" ").toLowerCase())}">
+                <input type="checkbox" value="${esc(a.profile)}"><span><strong>${esc(a.name || a.alias || a.profile)}</strong>
+                <small class="mono muted">${esc(a.profile)} · ${esc(a.account_id || "number not known yet")}</small></span><span class="env-pill">${esc(a.env || "—")}</span></label>`).join("")
+                : `<p class="muted" style="margin:8px">No accounts in AWS Inventory yet. Add them there first.</p>`}</div>
+            </div>
+          </div>
+          <div class="chips" id="picked" style="margin-top:8px"></div>
+        </div>
+        <label class="field">Service name <small class="muted">optional; the shared part of the first profile's name if empty</small><input type="text" name="name" autocomplete="off" placeholder="e.g. Secure Access"></label>
         <div class="form-message"></div>
         <div class="actions"><button type="submit" class="button primary" id="aws-go" disabled>Add the service</button></div>
       </form>`;
-    const form = $("#aws-form"), found = $("#aws-found"), go = $("#aws-go");
-    let timer = null;
-    const look = async () => {
-      const q = form.q.value.trim();
-      if (!q) { found.innerHTML = ""; go.disabled = true; return; }
-      try {
-        const r = await call(`/aws/resolve?${new URLSearchParams({q})}`);
-        if (form.q.value.trim() !== q) return;
-        if (!r.config_found) found.innerHTML = `<p class="error">There is no AWS config file at <span class="mono">${esc(r.config)}</span>.</p>`;
-        else if (!r.found) found.innerHTML = `<p class="muted">Nothing in <span class="mono">${esc(r.config)}</span> matches “${esc(q)}”.</p>`;
-        else found.innerHTML = `<div class="found-box"><p><strong>${esc(r.base)}</strong> · ${r.members.length} environment${r.members.length === 1 ? "" : "s"} found</p>
-          <table class="found"><tbody>${r.members.map(m => `<tr class="${m.profile === r.matched ? "match" : ""}"><td class="mono">${esc(m.profile)}</td><td><span class="env-pill">${esc(m.env_word || "—")}</span></td>
-          <td class="mono">${esc(m.account_id || "number not in the config")}</td><td>${m.in_inventory ? `<span class="chip ok">In AWS Inventory</span>` : `<span class="chip plain">Not in AWS Inventory</span>`}</td></tr>`).join("")}</tbody></table></div>`;
-        go.disabled = !r.found;
-        form.name.placeholder = r.found ? r.base : form.name.placeholder;
-      } catch (e) { found.innerHTML = `<p class="error">${esc(e.message)}</p>`; go.disabled = true; }
+    const form = $("#aws-form"), go = $("#aws-go"), panel = $("#multi-panel"), btn = $("#multi-btn");
+    const boxes = () => [...panel.querySelectorAll('input[type="checkbox"]')];
+    const refresh = () => {
+      const on = boxes().filter(b => b.checked);
+      btn.textContent = on.length ? `${on.length} account${on.length === 1 ? "" : "s"} selected ▾` : "Select accounts ▾";
+      $("#picked").innerHTML = on.map(b => `<span class="chip plain">${esc(b.value)}</span>`).join("");
+      go.disabled = !on.length;
     };
-    form.q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 300); });
+    const setOpen = open => { panel.hidden = !open; btn.setAttribute("aria-expanded", String(open)); if (open) $("#multi-q").focus(); };
+    btn.addEventListener("click", () => setOpen(panel.hidden));
+    document.addEventListener("click", function away(e) {
+      if (!document.body.contains(panel)) { document.removeEventListener("click", away); return; }
+      if (!$("#multi").contains(e.target)) setOpen(false);
+    });
+    panel.addEventListener("change", refresh);
+    $("#multi-q").addEventListener("input", e => {
+      const q = e.target.value.trim().toLowerCase();
+      panel.querySelectorAll(".multi-row").forEach(r => { r.hidden = !!q && !q.split(/\s+/).every(w => r.dataset.text.includes(w)); });
+    });
+    $("#multi-all").addEventListener("click", () => { panel.querySelectorAll(".multi-row:not([hidden]) input").forEach(b => { b.checked = true; }); refresh(); });
+    $("#multi-none").addEventListener("click", () => { boxes().forEach(b => { b.checked = false; }); refresh(); });
     form.addEventListener("submit", async event => {
       event.preventDefault();
       go.disabled = true;
       try {
-        const r = await call("/aws/services", "POST", {q: form.q.value.trim(), name: form.name.value.trim()});
+        const r = await call("/aws/services/accounts", "POST", {name: form.name.value.trim(), profiles: boxes().filter(b => b.checked).map(b => b.value)});
         location.hash = `#/service/${encodeURIComponent(r.slug)}`;
       } catch (e) { showError(form.querySelector(".form-message"), e); go.disabled = false; }
     });
-    form.q.focus();
   }
 
   async function uploadPage(params) {
