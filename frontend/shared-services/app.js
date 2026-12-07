@@ -1,5 +1,5 @@
 "use strict";
-// Shared Services: on-prem and AWS shared services from uploaded JSON (first: DCaaS Attestation Service).
+// Shared Services: on-prem services from uploaded JSON; AWS ones by account number or name, with a shared flag per account (first: DCaaS Attestation Service).
 // The latest upload of each service is the source of truth; every upload is a version with a saved
 // JSON copy, and a re-upload shows exactly what it adds, removes or changes before it is saved.
 // Routes: #/ services, #/upload, #/service/<slug>[?env=…|tab=history|tab=json][&v=N].
@@ -92,12 +92,35 @@
 
   // ------------------------------------------------------------------ pages
 
+  // Shared / Not shared / Auto for an AWS account, saved with the account in AWS Inventory.
+  function wireSharedFlags() {
+    document.querySelectorAll(".shared-flag").forEach(sel => sel.addEventListener("change", async () => {
+      const msg = $("#aws-msg") || $("#shared-msg");
+      try {
+        const r = await fetch(`/api/aws-inventory/accounts/${encodeURIComponent(sel.dataset.profile)}/shared`, {method: "PUT",
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify({shared: sel.value === "" ? null : sel.value === "true"})});
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+        if (msg) { msg.className = "muted"; msg.textContent = "Saved."; }
+      } catch (e) { if (msg) { msg.className = "error"; msg.textContent = e.message; } }
+    }));
+  }
+
   async function servicesPage() {
     const [{services}, {uploads}] = await Promise.all([call("/services"), call("/recent?limit=15")]);
+    const inv = await fetch("/api/aws-inventory/home", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null);
+    const accts = (inv && inv.accounts) || [];
     const order = s => !s.location ? 2 : s.platform === "aws" ? 1 : 0;
     const locs = [...new Map(services.map(s => [s.location || "No location set", order(s)])).entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
-    view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>Shared services on-prem (DAS, AKMS, API Gateway, …) and in AWS, from uploaded JSON. The latest upload of each service is the source of truth.</p></div>
-        <div class="actions"><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div></div>
+    view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>On-prem shared services (DAS, AKMS, API Gateway, …) come from uploaded JSON. In AWS nothing is uploaded: say which of your AWS accounts are shared, and add a service by its account number or name.</p></div>
+        <div class="actions"><a class="button primary" href="#/add-aws">Add AWS service</a><a class="button" href="#/upload">Upload on-prem JSON &amp; PDFs</a></div></div>
+      ${accts.length ? `<section class="card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Say which accounts are shared-services accounts. Auto follows the account's name (shared, central, transit, hub …). Project maps in AWS Inventory use this.</p></div><span id="shared-msg" class="muted" role="status"></span></div>
+        <div class="table-box"><table class="found aws-accts"><thead><tr><th>Account</th><th>Number</th><th>Environment</th><th>Shared account</th></tr></thead><tbody>
+        ${accts.map(a => `<tr><td><strong>${esc(a.name || a.alias || a.profile)}</strong>${a.name || a.alias ? `<br><span class="mono muted">${esc(a.profile)}</span>` : ""}</td>
+          <td class="mono">${esc(a.account_id || "not known yet")}</td><td><span class="env-pill">${esc(a.env || "—")}</span></td>
+          <td><select class="shared-flag" data-profile="${esc(a.profile)}" aria-label="Is ${esc(a.profile)} a shared account">
+            <option value=""${a.shared === null || a.shared === undefined ? " selected" : ""}>Auto (${a.is_shared ? "shared" : "not shared"})</option>
+            <option value="true"${a.shared === true ? " selected" : ""}>Shared</option>
+            <option value="false"${a.shared === false ? " selected" : ""}>Not shared</option></select></td></tr>`).join("")}</tbody></table></div></section>` : ""}
       ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "AWS", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
         ${o === 2 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc.replace(/^AWS › /, ""))}</h3>`}
         <div class="grid">${services.filter(s => (s.location || "No location set") === loc).map(s => `<a class="card" href="#/service/${encodeURIComponent(s.slug)}" style="text-decoration:none;color:inherit">
@@ -106,10 +129,11 @@
           <div class="chips">${envSort(s.environments).map(e => `<span class="${envClass(e)} env-mini">${esc(ENV_LABEL[e] || e)}</span>`).join("")}</div>
           <small class="muted">Uploaded ${esc(when(s.uploaded_at))} · ${s.versions} upload${s.versions === 1 ? "" : "s"}${s.documents ? ` · ${s.documents} PDF${s.documents === 1 ? "" : "s"}` : ""}${s.source_file ? " · from " + esc(s.source_file) : ""}</small>
           ${s.location ? "" : `<span class="assign">Assign location ›</span>`}</a>`).join("")}</div></section>`).join("")
-        : `<div class="empty"><strong>No services yet.</strong><span>Upload a service's JSON, for example the DCaaS Attestation Service file.</span><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div>`}
+        : `<div class="empty"><strong>No services yet.</strong><span>Add an AWS service by its account number or name, or upload an on-prem service's JSON.</span><a class="button primary" href="#/add-aws">Add AWS service</a></div>`}
       ${uploads.length ? `<section class="card"><h2>Recent uploads</h2><div class="table-box"><table><thead><tr><th>Uploaded</th><th>Service</th><th>Version</th><th>What changed</th><th>File</th><th>Note</th></tr></thead><tbody>
         ${uploads.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.uploaded_at))}</td><td><a href="#/service/${encodeURIComponent(u.slug)}?tab=history&v=${u.version}">${esc(u.name)}</a></td>
           <td>v${u.version}</td><td>${u.version === 1 ? "First upload" : esc(countsText(u))}</td><td class="mono">${esc(u.filename)}</td><td>${esc(u.note)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+    wireSharedFlags();
   }
 
   // One or many files: each is previewed (new, changed, identical, or an error) before anything is saved.
@@ -381,15 +405,7 @@
       <nav class="tabs" role="tablist"><a role="tab" href="${link({})}" aria-selected="${tab === "details"}">Details${envs.length ? ` · ${envs.length} environment${envs.length === 1 ? "" : "s"}` : ""}</a>
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}</a></nav>
       ${body}`;
-    document.querySelectorAll(".shared-flag").forEach(sel => sel.addEventListener("change", async () => {
-      const msg = $("#aws-msg");
-      try {
-        const r = await fetch(`/api/aws-inventory/accounts/${encodeURIComponent(sel.dataset.profile)}/shared`, {method: "PUT",
-          headers: {"Content-Type": "application/json"}, body: JSON.stringify({shared: sel.value === "" ? null : sel.value === "true"})});
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-        if (msg) msg.textContent = "";
-      } catch (e) { if (msg) { msg.className = "error"; msg.textContent = e.message; } }
-    }));
+    wireSharedFlags();
     const relink = $("#aws-relink");
     if (relink) relink.addEventListener("click", async () => {
       try { await call(`/services/${encodeURIComponent(slug)}/relink`, "POST"); await servicePage(slug, params); }
