@@ -194,7 +194,7 @@
         ${rows.length ? `<div class="table-box"><table class="accounts">
           <thead><tr><th>Account</th><th>Environment</th><th>Login</th><th>Last sync</th><th>Status</th><th class="right">Commands</th><th class="right">Avg sync time</th><th>New changes</th><th><span class="sr">Sync</span></th></tr></thead>
           <tbody>${shown.map(a => `<tr class="${a.enabled ? "" : "off"}">
-            <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong><span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number not known yet")}</span></a></td>
+            <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}${a.is_shared ? ` <span class="chip plain">shared</span>` : ""}</strong><span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number not known yet")}</span></a></td>
             <td><label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
               ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></td>
             <td class="nowrap">${loginCell(a)}</td>

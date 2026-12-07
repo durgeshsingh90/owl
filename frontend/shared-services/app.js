@@ -312,12 +312,16 @@
         awsCard = `<section class="card" id="aws-card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Linked from your AWS config by name and number, and to AWS Inventory.</p></div>
           <div class="actions"><button type="button" class="button small" id="aws-relink">Read the AWS config again</button>
           ${missing.length ? `<button type="button" class="button small primary" id="aws-add-inv">Add ${missing.length} to AWS Inventory</button>` : ""}</div></div>
-          <table class="found aws-accts"><thead><tr><th>Environment</th><th>Profile</th><th>Account number</th><th>Region</th><th>AWS Inventory</th></tr></thead><tbody>
+          <table class="found aws-accts"><thead><tr><th>Environment</th><th>Profile</th><th>Account number</th><th>Region</th><th>Shared account</th><th>AWS Inventory</th></tr></thead><tbody>
           ${s.places.map(p => { const m = inv[p.profile];
             return `<tr><td><span class="env-pill">${esc(p.env || "—")}</span></td>
             <td class="mono"><span class="val">${esc(p.profile || p.name || "—")}${p.profile ? copyBtn(p.profile, "the profile name") : ""}</span></td>
             <td class="mono"><span class="val">${esc(p.account || "not known yet")}${p.account ? copyBtn(p.account, "the account number") : ""}</span></td>
             <td>${esc(p.region || "—")}</td>
+            <td>${m && m.in_inventory ? `<select class="shared-flag" data-profile="${esc(m.inventory_profile)}" aria-label="Is ${esc(p.profile)} a shared account">
+              <option value=""${m.shared === null || m.shared === undefined ? " selected" : ""}>Auto (${m.is_shared ? "shared" : "not shared"})</option>
+              <option value="true"${m.shared === true ? " selected" : ""}>Shared</option>
+              <option value="false"${m.shared === false ? " selected" : ""}>Not shared</option></select>` : `<span class="muted" title="Add it to AWS Inventory first">—</span>`}</td>
             <td>${m && m.in_inventory ? `<a href="../aws-inventory/#/accounts/${encodeURIComponent(m.inventory_profile)}">Open in AWS Inventory ›</a>` : m ? `<span class="chip warn">Not in AWS Inventory yet</span>` : `<span class="muted">—</span>`}</td></tr>`; }).join("")}</tbody></table>
           ${fresh.length ? `<p class="chip warn" style="align-self:flex-start">${fresh.length} more environment${fresh.length === 1 ? "" : "s"} in your AWS config: ${esc(fresh.map(m => m.profile).join(", "))}. Press “Read the AWS config again”.</p>` : ""}
           <span id="aws-msg"></span></section>`;
@@ -377,6 +381,15 @@
       <nav class="tabs" role="tablist"><a role="tab" href="${link({})}" aria-selected="${tab === "details"}">Details${envs.length ? ` · ${envs.length} environment${envs.length === 1 ? "" : "s"}` : ""}</a>
         <a role="tab" href="${link({tab: "json"})}" aria-selected="${tab === "json"}">JSON &amp; settings · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}</a></nav>
       ${body}`;
+    document.querySelectorAll(".shared-flag").forEach(sel => sel.addEventListener("change", async () => {
+      const msg = $("#aws-msg");
+      try {
+        const r = await fetch(`/api/aws-inventory/accounts/${encodeURIComponent(sel.dataset.profile)}/shared`, {method: "PUT",
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify({shared: sel.value === "" ? null : sel.value === "true"})});
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+        if (msg) msg.textContent = "";
+      } catch (e) { if (msg) { msg.className = "error"; msg.textContent = e.message; } }
+    }));
     const relink = $("#aws-relink");
     if (relink) relink.addEventListener("click", async () => {
       try { await call(`/services/${encodeURIComponent(slug)}/relink`, "POST"); await servicePage(slug, params); }

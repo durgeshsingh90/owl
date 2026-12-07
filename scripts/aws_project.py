@@ -389,8 +389,11 @@ def find_project(db, cfg, keywords, shared_given):
     rows = db.execute("SELECT account_id, profile, alias, last_sync FROM accounts").fetchall()
     words = [w.lower() for w in cfg["shared_words"]]
     shared = {}
+    not_shared = set(cfg.get("not_shared") or [])  # marked "not shared" by the user: never taken by name, never given
     for account, profile, alias, synced in rows:
         names = f"{profile or ''} {alias or ''}".lower()
+        if account in not_shared or profile in not_shared:
+            continue
         if account in shared_given or profile in shared_given or any(w in names for w in words):
             shared[account] = {"account": account, "profile": profile, "alias": alias, "synced": synced}
     apps = {}
@@ -1160,6 +1163,7 @@ def run(args):
     keywords = [k.strip(",").lower() for k in keywords if k.strip(",")]
     if not keywords:
         sys.exit("Give at least one keyword, e.g. stablecoin.")
+    cfg = {**cfg, "not_shared": list(args.not_shared or [])}
     shared_given = set(args.shared or []) | set(cfg["shared_accounts"]) | set(remembered.get("shared", []) if not args.shared else [])
     apps, shared = find_project(db, cfg, keywords, shared_given)
     if not args.yes:
@@ -1295,6 +1299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("keywords", nargs="*", help="words in the project's account names, tags or resource names")
     parser.add_argument("--shared", nargs="+", help="shared-services account numbers or profiles (also in aws_project.json)")
+    parser.add_argument("--not-shared", nargs="+", help="accounts that are not shared-services accounts, whatever their name says")
     parser.add_argument("--name", help="project name for the files (default: the first keyword)")
     parser.add_argument("-y", "--yes", action="store_true", help="ask nothing")
     parser.add_argument("--show", type=int, default=15, help="rows per section on screen (all are in the report)")

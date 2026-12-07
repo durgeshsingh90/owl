@@ -67,10 +67,24 @@ def guess_env(profile):
 
 
 def meta(state, profile):
-    """Display name and environment of a saved profile (set in the app, else read from its name)."""
+    """Display name and environment of a saved profile (set in the app, else read from its name), and whether it is a
+    shared-services account: what the user set (shared), else what aws_project.json's words and list say (shared_auto)."""
     m = state["accounts"].get(profile) or {}
     env = m.get("env") or guess_env(profile)
-    return {"name": m.get("name") or "", "env": env, "env_set": bool(m.get("env"))}
+    return {"name": m.get("name") or "", "env": env, "env_set": bool(m.get("env")),
+            "shared": m.get("shared") if isinstance(m.get("shared"), bool) else None}
+
+
+def shared_auto(profile, account_id="", alias=""):
+    cfg = inv.read_json(inv.scripts_folder() / "aws_project.json", {}) or {}
+    names = f"{profile or ''} {alias or ''}".lower()
+    return bool(account_id in (cfg.get("shared_accounts") or []) or profile in (cfg.get("shared_accounts") or [])
+                or any(str(w).lower() in names for w in cfg.get("shared_words") or []))
+
+
+def is_shared(state, profile, account_id="", alias=""):
+    explicit = (state["accounts"].get(profile) or {}).get("shared")
+    return explicit if isinstance(explicit, bool) else shared_auto(profile, account_id, alias)
 
 
 def commands_file():
@@ -168,7 +182,7 @@ def home():
                                                                          and (lg.get("at") or "") > (row.get("last_sync") or ""))
         out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
                     "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
-                    "prod": m["env"] == "prod"})
+                    "prod": m["env"] == "prod", "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "")})
     enabled = [r for r in out if r["enabled"]]
     known = [r["average_seconds"] for r in enabled if r.get("average_seconds")]
     runs = []
@@ -247,6 +261,10 @@ def lookup_view(query):
         profile = m["profile"] if m["profile"] in remembered else by_number.get(m["account_id"], "")
         m["in_inventory"] = bool(profile)
         m["inventory_profile"] = profile
+        if profile:
+            state = ui()
+            m["shared"] = meta(state, profile)["shared"]
+            m["is_shared"] = is_shared(state, profile, m.get("account_id") or "")
     return found
 
 
@@ -291,9 +309,32 @@ def set_meta(name: str, body: Meta):
     profile, _ = inv.saved_profile(name)
     check_meta(body.name, body.env)
     state = ui()
+    kept = (state["accounts"].get(profile) or {}).get("shared")
     state["accounts"][profile] = {k: v for k, v in (("name", body.name.strip()), ("env", body.env)) if v}
+    if isinstance(kept, bool):
+        state["accounts"][profile]["shared"] = kept
     save_ui(state)
     return {"ok": True, "profile": profile, **meta(state, profile)}
+
+
+class SharedFlag(BaseModel):
+    shared: bool | None = None  # true: a shared-services account; false: not; null: decided by its name again
+
+
+@router.put("/accounts/{name}/shared")
+def set_shared(name: str, body: SharedFlag):
+    """Say whether an account is a shared-services account. Project maps use it."""
+    profile, entry = inv.saved_profile(name)
+    state = ui()
+    m = dict(state["accounts"].get(profile) or {})
+    if body.shared is None:
+        m.pop("shared", None)
+    else:
+        m["shared"] = body.shared
+    state["accounts"][profile] = m
+    save_ui(state)
+    return {"ok": True, "profile": profile, "shared": body.shared,
+            "is_shared": is_shared(state, profile, (entry or {}).get("account_id", ""))}
 
 
 @router.delete("/accounts/{name}")
