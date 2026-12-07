@@ -280,16 +280,23 @@ if __name__ == "__main__":
 class SharedFlagTest(HomeScreensTest):
     def test_an_account_can_be_marked_shared_or_not(self):
         with TestClient(app) as client:
-            rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
-            self.assertFalse(rows["payments-prod"]["is_shared"])  # nothing in its name says shared
+            rows = lambda: {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
+            self.assertFalse(rows()["payments-prod"]["is_shared"])  # in no shared service, nothing set
             r = client.put(f"{API}/accounts/payments-prod/shared", json={"shared": True}).json()
             self.assertTrue(r["is_shared"])
-            rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
-            self.assertTrue(rows["payments-prod"]["is_shared"])
-            self.assertIs(rows["payments-prod"]["shared"], True)
-            # renaming keeps the flag; "null" goes back to what the name says
+            self.assertIs(rows()["payments-prod"]["shared"], True)
+            # renaming keeps the flag
             client.put(f"{API}/accounts/payments-prod/meta", json={"name": "Prod", "env": "prod"})
-            self.assertIs({a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}["payments-prod"]["shared"], True)
-            client.put(f"{API}/accounts/payments-prod/shared", json={"shared": None})
-            self.assertFalse({a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}["payments-prod"]["is_shared"])
+            self.assertIs(rows()["payments-prod"]["shared"], True)
+            client.put(f"{API}/accounts/payments-prod/shared", json={"shared": False})
+            self.assertFalse(rows()["payments-prod"]["is_shared"])
             self.assertEqual(client.put(f"{API}/accounts/nope/shared", json={"shared": True}).status_code, 404)
+
+    def test_accounts_in_a_shared_service_are_shared_by_default(self):
+        with patch("app.onprem.store.aws_service_accounts", return_value=({"payments-nonp"}, set())), TestClient(app) as client:
+            rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
+            self.assertTrue(rows["payments-nonp"]["is_shared"])
+            self.assertFalse(rows["payments-prod"]["is_shared"])
+            client.put(f"{API}/accounts/payments-nonp/shared", json={"shared": False})  # an explicit choice wins
+            rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
+            self.assertFalse(rows["payments-nonp"]["is_shared"])

@@ -784,15 +784,17 @@ class ProjectRun(BaseModel):
 
 
 def marked_accounts():
-    """Account numbers the user marked as shared-services accounts, and as not (Shared Services / the accounts table)."""
+    """Account numbers that are shared-services accounts, and those that are not: what the user set, plus the accounts
+    of Shared Services AWS services (shared by default). Every other account is not shared."""
     from app.api import aws_inventory_home as home
 
     _, remembered = saved()
+    state, members = home.ui(), home.service_members()
     yes, no = [], []
-    for profile, m in (home.ui().get("accounts") or {}).items():
-        number = (remembered.get(profile) or {}).get("account_id")
-        if number and isinstance(m.get("shared"), bool):
-            (yes if m["shared"] else no).append(number)
+    for profile, entry in remembered.items():
+        number = entry.get("account_id")
+        if number:
+            (yes if home.is_shared(state, profile, number, "", members) else no).append(number)
     return yes, no
 
 
@@ -806,6 +808,7 @@ def run_project(body: ProjectRun):
         raise HTTPException(400, "Give at least one keyword; keywords and accounts are single words.")
     marked_shared, marked_not = marked_accounts()
     shared = list(dict.fromkeys([*body.shared, *([] if body.shared else marked_shared)]))
+    marked_not = [n for n in marked_not if n not in shared and n not in body.shared]  # a given account is shared
     args = ([*body.keywords, "--yes", "--show", "0"] + (["--shared", *shared] if shared else [])
             + (["--not-shared", *marked_not] if marked_not else []) + (["--name", body.name] if body.name else []))
     done = script("aws_project.py", *args, timeout=900, ok_codes=(0, 1))

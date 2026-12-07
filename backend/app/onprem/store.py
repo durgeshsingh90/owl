@@ -492,6 +492,22 @@ def link_aws_service(name, members, slug=None):
     return slug
 
 
+def aws_service_accounts():
+    """(profiles, account numbers) of every account in an AWS shared service: shared by default."""
+    profiles, numbers = set(), set()
+    try:
+        with connection() as db:
+            for r in db.execute("SELECT * FROM services WHERE platform = 'aws'").fetchall():
+                for p in places_of(r):
+                    if p.get("profile"):
+                        profiles.add(p["profile"])
+                    if p.get("account"):
+                        numbers.add(p["account"])
+    except Exception:  # noqa: BLE001 — no shared-services database yet
+        pass
+    return profiles, numbers
+
+
 def delete_service(slug):
     with connection() as db:
         return db.execute("DELETE FROM services WHERE slug = ?", (slug,)).rowcount > 0

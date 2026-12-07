@@ -68,23 +68,31 @@ def guess_env(profile):
 
 def meta(state, profile):
     """Display name and environment of a saved profile (set in the app, else read from its name), and whether it is a
-    shared-services account: what the user set (shared), else what aws_project.json's words and list say (shared_auto)."""
+    shared-services account: what the user set (shared); is_shared adds the default."""
     m = state["accounts"].get(profile) or {}
     env = m.get("env") or guess_env(profile)
     return {"name": m.get("name") or "", "env": env, "env_set": bool(m.get("env")),
             "shared": m.get("shared") if isinstance(m.get("shared"), bool) else None}
 
 
-def shared_auto(profile, account_id="", alias=""):
-    cfg = inv.read_json(inv.scripts_folder() / "aws_project.json", {}) or {}
-    names = f"{profile or ''} {alias or ''}".lower()
-    return bool(account_id in (cfg.get("shared_accounts") or []) or profile in (cfg.get("shared_accounts") or [])
-                or any(str(w).lower() in names for w in cfg.get("shared_words") or []))
-
-
-def is_shared(state, profile, account_id="", alias=""):
+def is_shared(state, profile, account_id="", alias="", members=None):
+    """Shared-services account: what the user set; else shared when the account is in a Shared Services AWS service
+    (shared by default there) or in aws_project.json's list; else not shared."""
     explicit = (state["accounts"].get(profile) or {}).get("shared")
-    return explicit if isinstance(explicit, bool) else shared_auto(profile, account_id, alias)
+    if isinstance(explicit, bool):
+        return explicit
+    profiles, numbers = members if members is not None else service_members()
+    cfg = inv.read_json(inv.scripts_folder() / "aws_project.json", {}) or {}
+    listed = cfg.get("shared_accounts") or []
+    return bool(profile in profiles or (account_id and account_id in numbers) or profile in listed or account_id in listed)
+
+
+def service_members():
+    try:
+        from app.onprem import store
+        return store.aws_service_accounts()
+    except Exception:  # noqa: BLE001
+        return set(), set()
 
 
 def commands_file():
@@ -164,6 +172,7 @@ def home():
     live = sync["status"] if sync["running"] else {}
     current = {(c.get("profile") if isinstance(c, dict) else c): c for c in live.get("current") or []}
     login = login_status()
+    members = service_members()
     out = []
     for row in rows:
         profile = row["profile"]
@@ -182,7 +191,7 @@ def home():
                                                                          and (lg.get("at") or "") > (row.get("last_sync") or ""))
         out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
                     "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
-                    "prod": m["env"] == "prod", "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "")})
+                    "prod": m["env"] == "prod", "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "", members)})
     enabled = [r for r in out if r["enabled"]]
     known = [r["average_seconds"] for r in enabled if r.get("average_seconds")]
     runs = []

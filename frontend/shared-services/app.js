@@ -113,14 +113,13 @@
     const locs = [...new Map(services.map(s => [s.location || "No location set", order(s)])).entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
     view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>On-prem shared services (DAS, AKMS, API Gateway, …) come from uploaded JSON. In AWS nothing is uploaded: say which of your AWS accounts are shared, and add a service by its account number or name.</p></div>
         <div class="actions"><a class="button primary" href="#/add-aws">Add AWS service</a><a class="button" href="#/upload">Upload on-prem JSON &amp; PDFs</a></div></div>
-      ${accts.length ? `<section class="card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Say which accounts are shared-services accounts. Auto follows the account's name (shared, central, transit, hub …). Project maps in AWS Inventory use this.</p></div><span id="shared-msg" class="muted" role="status"></span></div>
+      ${accts.length ? `<section class="card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Say which accounts are shared-services accounts. Accounts in a Shared Services AWS service are shared unless you change it. Project maps in AWS Inventory use this.</p></div><span id="shared-msg" class="muted" role="status"></span></div>
         <div class="table-box"><table class="found aws-accts"><thead><tr><th>Account</th><th>Number</th><th>Environment</th><th>Shared account</th></tr></thead><tbody>
         ${accts.map(a => `<tr><td><strong>${esc(a.name || a.alias || a.profile)}</strong>${a.name || a.alias ? `<br><span class="mono muted">${esc(a.profile)}</span>` : ""}</td>
           <td class="mono">${esc(a.account_id || "not known yet")}</td><td><span class="env-pill">${esc(a.env || "—")}</span></td>
           <td><select class="shared-flag" data-profile="${esc(a.profile)}" aria-label="Is ${esc(a.profile)} a shared account">
-            <option value=""${a.shared === null || a.shared === undefined ? " selected" : ""}>Auto (${a.is_shared ? "shared" : "not shared"})</option>
-            <option value="true"${a.shared === true ? " selected" : ""}>Shared</option>
-            <option value="false"${a.shared === false ? " selected" : ""}>Not shared</option></select></td></tr>`).join("")}</tbody></table></div></section>` : ""}
+            <option value="true"${a.is_shared ? " selected" : ""}>Shared</option>
+            <option value="false"${a.is_shared ? "" : " selected"}>Not shared</option></select></td></tr>`).join("")}</tbody></table></div></section>` : ""}
       ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "AWS", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
         ${o === 2 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc.replace(/^AWS › /, ""))}</h3>`}
         <div class="grid">${services.filter(s => (s.location || "No location set") === loc).map(s => `<a class="card" href="#/service/${encodeURIComponent(s.slug)}" style="text-decoration:none;color:inherit">
@@ -359,9 +358,8 @@
             <td class="mono"><span class="val">${esc(p.account || "not known yet")}${p.account ? copyBtn(p.account, "the account number") : ""}</span></td>
             <td>${esc(p.region || "—")}</td>
             <td>${m && m.in_inventory ? `<select class="shared-flag" data-profile="${esc(m.inventory_profile)}" aria-label="Is ${esc(p.profile)} a shared account">
-              <option value=""${m.shared === null || m.shared === undefined ? " selected" : ""}>Auto (${m.is_shared ? "shared" : "not shared"})</option>
-              <option value="true"${m.shared === true ? " selected" : ""}>Shared</option>
-              <option value="false"${m.shared === false ? " selected" : ""}>Not shared</option></select>` : `<span class="muted" title="Add it to AWS Inventory first">—</span>`}</td>
+              <option value="true"${m.is_shared ? " selected" : ""}>Shared</option>
+              <option value="false"${m.is_shared ? "" : " selected"}>Not shared</option></select>` : `<span class="muted" title="Add it to AWS Inventory first">—</span>`}</td>
             <td>${m && m.in_inventory ? `<a href="../aws-inventory/#/accounts/${encodeURIComponent(m.inventory_profile)}">Open in AWS Inventory ›</a>` : m ? `<span class="chip warn">Not in AWS Inventory yet</span>` : `<span class="muted">—</span>`}</td></tr>`; }).join("")}</tbody></table>
           ${fresh.length ? `<p class="chip warn" style="align-self:flex-start">${fresh.length} more environment${fresh.length === 1 ? "" : "s"} in your AWS config: ${esc(fresh.map(m => m.profile).join(", "))}. Press “Read the AWS config again”.</p>` : ""}
           <span id="aws-msg"></span></section>`;
