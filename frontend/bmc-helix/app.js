@@ -801,13 +801,45 @@
       <div class="actions wide"><button type="submit" class="button small primary">${r ? "Save rule" : "Add rule"}</button>${r ? `<button type="button" class="button small danger" data-delete-rule="${esc(r.id)}">Delete</button>` : ""}<span class="form-message"></span></div>
     </form>`;
 
+    // AWS -> Shared services -> SPM and SAS: the project's source and each shared service's destination, per environment.
+    async function sharedLinksHtml() {
+      const mine = await call("/projects").then(r => r.projects).catch(() => []);
+      const pid = params.has("project") ? params.get("project") : (() => { try { return localStorage.getItem("bmc-link-project") || ""; } catch (e) { return ""; } })();
+      const chosen = mine.some(p => String(p.id) === String(pid)) ? pid : "";
+      try { localStorage.setItem("bmc-link-project", chosen); } catch (e) { /* optional */ }
+      const data = await call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`);
+      const picked = data.services.filter(x => x.picked);
+      const shown = chosen && picked.length ? picked : data.services;
+      const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
+      const table = svc => {
+        const envs = data.envs;
+        const rows = (title, items) => `<tr class="group"><th colspan="${envs.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
+          `<tr><th scope="row">${label}</th>${envs.map(e => `<td>${fn(svc.envs[e])}</td>`).join("")}</tr>`).join("");
+        const src = f => d => d.source ? cell([d.source[f]]) : `<span class="muted">pick a project</span>`;
+        const dest = f => d => cell([d.destination[f]]);
+        const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
+        const notes = envs.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
+        return `<div class="table-box"><table class="found shared-link"><thead><tr><th></th>${envs.map(e => `<th>${esc(data.env_labels[e])}</th>`).join("")}</tr></thead><tbody>
+          ${rows("Source · the project", [["AWS account number", src("account_id")], ["VPC id", src("vpc_id")], ["Region", src("region")]])}
+          ${rows(`Destination · ${esc(svc.key)}`, [["AWS account number", dest("account_id")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
+            ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
+          ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
+      };
+      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
+        <p class="muted" style="margin:2px 0 0">The project's source and the shared service's destination, read from the project, Shared Services and AWS Inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
+        <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
+        ${chosen && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
+        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("")}</section>`;
+    }
+    const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
+
     view.innerHTML = `
       <div class="head"><div><h1>Patterns &amp; rules</h1><p>Approved patterns decide what a project needs. Rule sets decide what must be true before a change is raised.</p></div></div>
       <section class="card"><div class="card-head"><h2>Approved patterns</h2></div>
         <nav class="tabs" role="tablist">${[["aws", "AWS"], ["azure", "Azure"], ["onprem", "On-prem"]].map(([id, label]) => {
           const n = id === "onprem" ? cat.zones.reduce((t, s) => t + s.zones.length, 0) : cat.use_cases.filter(u => u.platform === id).length;
           return `<a role="tab" href="#/patterns?tab=${id}" aria-selected="${tab === id}">${label} · ${n}</a>`; }).join("")}</nav>
-        <div class="grid">${cards}</div></section>
+        <div class="grid">${cards}</div>${linksHtml}</section>
       <section style="display:flex;flex-direction:column;gap:12px"><div class="card-head"><div><h2 style="margin:0">Audit readiness</h2>
         <p class="muted" style="margin:4px 0 0">Rule sets checked during discovery, before a change is raised and when the Excel is generated. Rules marked Draft were written during design; replace them with the real standard.</p></div></div>
         <div id="rules-error"></div>
@@ -820,6 +852,8 @@
             <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
       </section>`;
 
+    const linkSelect = $("#link-project");
+    if (linkSelect) linkSelect.addEventListener("change", () => { location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
     view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {
       event.preventDefault();
       const fd = new FormData(form);

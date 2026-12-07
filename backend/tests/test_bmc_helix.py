@@ -96,6 +96,16 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(data["zones"][1]["zones"], ["EZ1", "EZ2", "EZ3"])
         self.assertEqual(data["settings"]["summary_words"], 80)
 
+    def test_shared_links_fill_the_source_from_the_project(self):
+        pid = self.create()["project"]["id"]
+        data = self.client.get(f"{API}/shared-links", params={"project_id": pid}).json()
+        self.assertEqual([s["key"] for s in data["services"]], ["SPM", "SAS"])
+        dev = data["services"][0]["envs"]["dev"]
+        self.assertEqual((dev["source"]["account_id"], dev["source"]["vpc_id"], dev["source"]["region"]), (DEV, f"vpc-{DEV[:4]}", "eu-west-1"))
+        self.assertFalse(dev["destination"]["found"])  # no SPM in Shared Services yet
+        self.assertIsNone(self.client.get(f"{API}/shared-links").json()["services"][0]["envs"]["dev"]["source"])
+        self.assertEqual(self.client.get(f"{API}/shared-links", params={"project_id": 99}).status_code, 404)
+
     def test_new_project_is_ready_for_dev_only(self):
         data = self.create()
         self.assertEqual(data["project"]["code"], "PRJ-0001")

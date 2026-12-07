@@ -178,3 +178,9 @@ fieldset.invalid legend{color:var(--bad)}
 /* The rail stays in view while the page scrolls, so the theme switch at its foot is always reachable. */
 @media (min-width:901px){.shell{flex-wrap:nowrap}.rail{position:sticky;top:0;height:100vh;overflow-y:auto;flex:0 0 240px}}
 .rail-foot #theme-toggle{display:inline-flex;align-items:center;gap:6px}
+
+/* AWS > Shared services > SPM and SAS */
+.shared-link { width: 100%; }
+.shared-link th[scope="row"] { text-align: left; font-weight: 600; white-space: nowrap; padding-right: 16px; }
+.shared-link tr.group th { text-align: left; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 12px; }
+.shared-link td { vertical-align: top; overflow-wrap: anywhere; }

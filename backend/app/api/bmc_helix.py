@@ -684,6 +684,22 @@ def delete_rule(rule_id: str):
 # ------------------------------------------------------------------ connections
 
 
+@router.get("/shared-links")
+def shared_links(project_id: int | None = None):
+    """AWS -> Shared services -> SPM and SAS: the project's source (account, VPC, region) and each shared service's
+    destination (account, VPC, DNS name, port, VPC endpoint service name) for every environment, read from the project,
+    Shared Services and AWS Inventory. Without a project only the destinations are filled in."""
+    from app.bmchelix import sharedlink
+
+    store.ensure()
+    project = None
+    if project_id is not None:
+        with store.connection() as db:
+            project = load_project(db, project_id)
+    return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]} if project else None,
+            "envs": list(catalog.ENVS), "env_labels": catalog.ENV_LABELS, "services": sharedlink.build(project)}
+
+
 @router.get("/inventory/aws/accounts")
 def aws_accounts():
     return inventory.aws_accounts()
