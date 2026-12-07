@@ -687,6 +687,7 @@ def delete_rule(rule_id: str):
 class Destination(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     base: str = Field("", max_length=120)  # the profile base: mc-spm-edge-site for mc-spm-edge-site-nonp / -prod
+    vpcs: dict[str, str] = Field(default_factory=dict)  # a VPC id set for an environment: it wins over matching by name
 
 
 class Destinations(BaseModel):
@@ -718,6 +719,27 @@ def shared_links(project_id: int | None = None):
             project = load_project(db, project_id)
     return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]} if project else None,
             "envs": list(catalog.ENVS), "env_labels": catalog.ENV_LABELS, "services": sharedlink.build(project)}
+
+
+@router.get("/shared-links/export")
+def shared_links_export(project_id: int, env: str):
+    """The connectivity sheet (.xlsx) of one environment: source and destination for each shared service the project
+    picked (all of them when it picked none)."""
+    from app.bmchelix import sharedlink
+
+    store.ensure()
+    if env not in catalog.ENVS:
+        raise HTTPException(404, "Unknown environment.")
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    services = sharedlink.build(project)
+    services = [x for x in services if x["picked"]] or services
+    if not services:
+        raise HTTPException(404, "No shared services to export.")
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} connectivity").strip() + ".xlsx"
+    return Response(sharedlink.workbook(project, env, services),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/inventory/aws/accounts")

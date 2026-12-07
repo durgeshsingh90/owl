@@ -78,6 +78,28 @@ class SharedLinkTest(unittest.TestCase):
                        (SPM_DEV, "eu-west-1", "x", type_, rid, name, rid if "load" in type_ else "", vpc, json.dumps(data)))
         return db
 
+    def test_a_pinned_vpc_wins_and_the_sheet_follows_the_layout(self):
+        import io
+
+        from openpyxl import load_workbook
+        pinned = {**DEST, "vpcs": {"dev": "vpc-spm1"}}
+        with patch("app.bmchelix.inventory.aws_accounts", return_value={"ready": True, "accounts": ACCOUNTS}), \
+                patch("app.bmchelix.inventory._aws_db", side_effect=lambda: (self.two_vpcs(), "x")):
+            self.assertEqual([e["vpc_id"] for e in sharedlink.destination(pinned, "dev")["endpoints"]], ["vpc-spm1"])
+            self.assertIn("has no VPC endpoint service", sharedlink.destination({**DEST, "vpcs": {"dev": "vpc-zzz"}}, "dev")["note"])
+            with patch.object(sharedlink, "destinations", return_value=[pinned]):
+                services = sharedlink.build(PROJECT)
+        data = sharedlink.workbook(PROJECT, "dev", services)
+        ws = load_workbook(io.BytesIO(data)).active
+        cells = [[c.value for c in r] for r in ws.iter_rows()]
+        flat = [v for r in cells for v in r if v]
+        self.assertIn("AWS VPC to VPC connectivity (From Pay To SPM - Dev)", flat)
+        self.assertIn("Connectivity #1 - Pay Dev to SPM Non P", flat)
+        for label in ("Source", "Destination", "AWS account no", "VPC id (env)", "Region", "DNS name/URL", "Destination Ports", "VPC endpoint service name"):
+            self.assertIn(label, flat)
+        self.assertIn(SPM_DEV, flat)
+        self.assertIn("vpc-app1", flat)
+
     def test_work_vpc_is_dev_and_the_other_nonp_vpc_is_stage(self):
         eps = [{"vpc_id": "a", "hints": "mastercard-nonp-work-default-vpc"}, {"vpc_id": "b", "hints": "mastercard-nonp-nonp-default-vpc"}]
         self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "dev")[0]], ["a"])
@@ -107,7 +129,8 @@ class SharedLinkTest(unittest.TestCase):
 
     def test_clean_keeps_a_name_and_a_base_and_defaults_are_spm_and_sas(self):
         self.assertEqual(sharedlink.clean([{"name": " SPM  ", "base": " mc-spm-edge-site "}, {"name": "spm"}, {"name": ""}]),
-                         [{"name": "SPM", "base": "mc-spm-edge-site"}])
+                         [{"name": "SPM", "base": "mc-spm-edge-site", "vpcs": {}}])
+        self.assertEqual(sharedlink.clean([{"name": "A", "vpcs": {"dev": " vpc-1 ", "x": "y", "prod": ""}}])[0]["vpcs"], {"dev": "vpc-1"})
         self.assertEqual([d["name"] for d in sharedlink.DEFAULTS], ["SPM", "SAS"])
 
 

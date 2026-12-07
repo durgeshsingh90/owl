@@ -107,7 +107,9 @@ class ChangePilotTest(unittest.TestCase):
         self.assertIsNone(self.client.get(f"{API}/shared-links").json()["services"][0]["envs"]["dev"]["source"])
         self.assertEqual(self.client.get(f"{API}/shared-links", params={"project_id": 99}).status_code, 404)
         saved = self.client.put(f"{API}/shared-destinations", json={"destinations": [{"name": "Hub", "base": "mc-hub"}]}).json()
-        self.assertEqual(saved["destinations"], [{"name": "Hub", "base": "mc-hub"}])
+        self.assertEqual(saved["destinations"], [{"name": "Hub", "base": "mc-hub", "vpcs": {}}])
+        self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "dev"}).status_code, 200)
+        self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "zzz"}).status_code, 404)
         self.assertEqual([s["key"] for s in self.client.get(f"{API}/shared-links").json()["services"]], ["Hub"])
 
     def test_new_project_is_ready_for_dev_only(self):

@@ -762,11 +762,12 @@
           <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label></div></fieldset>`;
     }
 
+    const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const cards = tab === "onprem"
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
           <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
           <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
-      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern" id="uc-${esc(u.code)}">
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${u.code === "UC-4" && linksHtml ? " wide" : ""}" id="uc-${esc(u.code)}">
           <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
@@ -790,7 +791,7 @@
               <label class="field">Cell map (JSON)<textarea name="excel_map" rows="4" class="mono" placeholder='{"B2": "{project_name}", "Details!C4": "{account_id}"}'>${esc(Object.keys(u.excel_map).length ? JSON.stringify(u.excel_map, null, 2) : "")}</textarea>
                 <small>Which cell gets which value. Placeholders are listed on Connections › Smart IT automation.</small></label>
               <div class="form-message"></div><button type="submit" class="button small" style="align-self:flex-start">Save steps and Excel map</button>
-            </form></details></article>`).join("");
+            </form></details>${u.code === "UC-4" ? linksHtml : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -812,49 +813,55 @@
       const picked = data.services.filter(x => x.picked);
       const shown = chosen && picked.length ? picked : data.services;
       const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
-      // One table: the project is the single Source; each shared service (SPM, SAS) is a Destination.
-      const table = svcs => {
-        const envs = data.envs;
-        const rows = (title, items, svc) => `<tr class="group"><th colspan="${envs.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
-          `<tr><th scope="row">${label}</th>${envs.map(e => `<td>${fn(svc.envs[e])}</td>`).join("")}</tr>`).join("");
+      // One container per shared service (SPM, SAS), each with the project's Source and that service's Destination.
+      // With a project chosen only its environments are shown; each environment has an export icon (.xlsx).
+      const envs = chosen ? data.envs.filter(e => shown.some(svc => svc.envs[e].source && svc.envs[e].source.account_id)) : data.envs;
+      const cols = envs.length ? envs : data.envs;
+      const exportIcon = e => chosen ? ` <a class="icon-link" href="${API}/shared-links/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(data.env_labels[e])} to Excel" aria-label="Export ${esc(data.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>` : "";
+      const container = svc => {
+        const rows = (title, items) => `<tr class="group"><th colspan="${cols.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
+          `<tr><th scope="row">${label}</th>${cols.map(e => `<td>${fn(svc.envs[e])}</td>`).join("")}</tr>`).join("");
         const src = f => d => d.source ? cell([d.source[f]]) : `<span class="muted">pick a project</span>`;
         const dest = f => d => cell([d.destination[f]]);
         const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
-        const notes = svcs.flatMap(svc => envs.map(e => svc.envs[e].destination.note)).filter(Boolean)
-          .concat(envs.map(e => svcs[0].envs[e].source && svcs[0].envs[e].source.note).filter(Boolean));
-        return `<div class="table-box"><table class="found shared-link"><thead><tr><th></th>${envs.map(e => `<th>${esc(data.env_labels[e])}</th>`).join("")}</tr></thead><tbody>
-          ${rows("Source · selected account", [["AWS account no", src("account_id")], ["VPC id (env)", src("vpc_id")], ["Region", src("region")]], svcs[0])}
-          ${svcs.map(svc => rows(`Destination · ${esc(svc.key)}${svc.picked ? " (picked by the project)" : ""}`, [["AWS account no", dest("account_id")], ["VPC id (env)", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
-            ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]], svc)).join("")}</tbody></table></div>
-          ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
+        const notes = cols.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
+        return `<div class="svc-box"><h3>${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>
+          <div class="table-box"><table class="found shared-link"><thead><tr><th></th>${cols.map(e => `<th>${esc(data.env_labels[e])}${exportIcon(e)}</th>`).join("")}</tr></thead><tbody>
+          ${rows("Source", [["AWS account no", src("account_id")], ["VPC id (env)", src("vpc_id")], ["Region", src("region")]])}
+          ${rows("Destination", [["AWS account no", dest("account_id")], ["VPC id (env)", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
+            ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
+          ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}</div>`;
       };
       // The profile bases in AWS Inventory: mc-spm-edge-site for mc-spm-edge-site-nonp and mc-spm-edge-site-prod.
       const bases = [...new Set((inv.accounts || []).map(a => a.profile || "").filter(n => /-(nonp|prod)$/i.test(n)).map(n => n.replace(/-(nonp|prod)$/i, "")))].sort();
       const editor = d => `<fieldset class="dest-edit" data-dest><div class="form-grid">
           <label class="field">Name<input type="text" name="name" value="${esc(d.key)}" autocomplete="off" placeholder="SPM"></label>
           <label class="field">AWS account profile<input type="text" name="base" list="dest-bases" value="${esc(d.base || "")}" autocomplete="off" placeholder="mc-spm-edge-site"></label></div>
-        <p class="muted" style="margin:0">Uses <span class="mono">${esc(d.base || "…")}-nonp</span> for Dev and Stage, <span class="mono">${esc(d.base || "…")}-prod</span> for MTF and Prod.</p>
+        <p class="muted" style="margin:0">Uses <span class="mono">${esc(d.base || "…")}-nonp</span> for Dev and Stage, <span class="mono">${esc(d.base || "…")}-prod</span> for MTF and Prod. Optionally pin the VPC of an environment; empty means pick it by name or tag.</p>
+        <div class="form-grid">${data.envs.map(e => `<label class="field">${esc(data.env_labels[e])} VPC id<input type="text" data-vpc="${e}" value="${esc((d.vpcs || {})[e] || "")}" autocomplete="off" placeholder="vpc-…"></label>`).join("")}</div>
         <button type="button" class="button small danger" data-remove-dest>Remove</button></fieldset>`;
-      return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
-        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destinations: SPM and SAS, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
+      return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
+        <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.length ? table(shown) : `<p class="muted">No shared services yet. Add one below.</p>`}
+        ${shown.map(container).join("") || `<p class="muted">No shared services yet. Add one below.</p>`}
         <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit shared services</summary>
           <form class="form" id="dest-form" style="margin-top:10px">${data.services.map(editor).join("")}
             <div class="actions"><button type="button" class="button small" id="dest-add">Add a shared service</button>
               <button type="submit" class="button small primary">Save</button><span class="form-message" id="dest-msg"></span></div></form>
-          <datalist id="dest-bases">${bases.map(b => `<option value="${esc(b)}">`).join("")}</datalist><template id="dest-template">${editor({key: "", base: ""})}</template></details></section>`;
+          <datalist id="dest-bases">${bases.map(b => `<option value="${esc(b)}">`).join("")}</datalist><template id="dest-template">${editor({key: "", base: "", vpcs: {}})}</template></details></div>`;
     }
-    const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
 
     view.innerHTML = `
       <div class="head"><div><h1>Patterns &amp; rules</h1><p>Approved patterns decide what a project needs. Rule sets decide what must be true before a change is raised.</p></div></div>
       <section class="card"><div class="card-head"><h2>Approved patterns</h2></div>
-        <nav class="tabs" role="tablist">${[["aws", "AWS"], ["azure", "Azure"], ["onprem", "On-prem"]].map(([id, label]) => {
+        <label class="field" style="margin:0 0 10px"><span class="visually-hidden">Search approved patterns</span>
+          <input type="search" id="pattern-search" placeholder="Search all approved patterns: code, name, description, rule set, on-prem zone…" autocomplete="off"></label>
+        <div id="pattern-results" hidden></div>
+        <div id="pattern-body"><nav class="tabs" role="tablist">${[["aws", "AWS"], ["azure", "Azure"], ["onprem", "On-prem"]].map(([id, label]) => {
           const n = id === "onprem" ? cat.zones.reduce((t, s) => t + s.zones.length, 0) : cat.use_cases.filter(u => u.platform === id).length;
           return `<a role="tab" href="#/patterns?tab=${id}" aria-selected="${tab === id}">${label} · ${n}</a>`; }).join("")}</nav>
-        <div class="grid">${cards}</div>${linksHtml}</section>
+        <div class="grid">${cards}</div></div></section>
       <section style="display:flex;flex-direction:column;gap:12px"><div class="card-head"><div><h2 style="margin:0">Audit readiness</h2>
         <p class="muted" style="margin:4px 0 0">Rule sets checked during discovery, before a change is raised and when the Excel is generated. Rules marked Draft were written during design; replace them with the real standard.</p></div></div>
         <div id="rules-error"></div>
@@ -867,6 +874,27 @@
             <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
       </section>`;
 
+    const search = $("#pattern-search"), results = $("#pattern-results"), body = $("#pattern-body");
+    if (search) {
+      const PLATFORM = {aws: "AWS", azure: "Azure", onprem: "On-prem"};
+      const items = [
+        ...cat.use_cases.map(u => ({tab: u.platform, anchor: `uc-${u.code}`, code: u.code, title: u.name, text: [u.code, u.name, u.description, u.also_involves, u.status,
+          ...(u.rule_sets || []).map(r => setNames[r] || r), u.reaches_onprem ? "reaches on-prem" : ""].join(" "), body: u.description})),
+        ...cat.zones.flatMap(z => z.zones.map(n => ({tab: "onprem", anchor: "", code: z.label, title: n, text: `${z.label} ${n} on-prem zone`, body: "On-prem zone."})))];
+      const run = () => {
+        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        results.hidden = !words.length; body.hidden = !!words.length;
+        if (!words.length) return;
+        const hits = items.filter(i => words.every(w => i.text.toLowerCase().includes(w)));
+        results.innerHTML = `<p class="muted" style="margin:0 0 8px">${hits.length} of ${items.length} patterns</p><div class="grid">${hits.map(i =>
+          `<a class="card pattern" href="#/patterns?tab=${i.tab}" data-anchor="${esc(i.anchor)}" style="text-decoration:none;color:inherit"><div class="card-head"><span class="code">${esc(i.code)}</span><span class="chip plain">${PLATFORM[i.tab] || esc(i.tab)}</span></div>
+            <h3>${esc(i.title)}</h3><p>${esc(i.body || "")}</p></a>`).join("")}</div>`;
+        results.querySelectorAll("a[data-anchor]").forEach(a => a.addEventListener("click", () => {
+          const id = a.dataset.anchor; search.value = ""; run(); if (id) setTimeout(() => { const el = document.getElementById(id); if (el) el.scrollIntoView({block: "start"}); }, 250); }));
+      };
+      search.addEventListener("input", run);
+    }
+
     const destForm = $("#dest-form");
     if (destForm) {
       const wire = root => root.querySelectorAll("[data-remove-dest]").forEach(b => { b.onclick = () => b.closest("[data-dest]").remove(); });
@@ -876,7 +904,8 @@
         event.preventDefault();
         const msg = $("#dest-msg");
         const destinations = [...destForm.querySelectorAll("[data-dest]")].map(f => ({name: f.querySelector('[name="name"]').value.trim(),
-          base: f.querySelector('[name="base"]').value.trim()})).filter(d => d.name);
+          base: f.querySelector('[name="base"]').value.trim(),
+          vpcs: Object.fromEntries([...f.querySelectorAll("[data-vpc]")].map(i => [i.dataset.vpc, i.value.trim()]).filter(([, v]) => v))})).filter(d => d.name);
         try { await call("/shared-destinations", "PUT", {destinations}); route(); }
         catch (e) { msg.className = "form-message error"; msg.textContent = e.message; }
       });

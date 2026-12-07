@@ -184,3 +184,9 @@ fieldset.invalid legend{color:var(--bad)}
 .shared-link th[scope="row"] { text-align: left; font-weight: 600; white-space: nowrap; padding-right: 16px; }
 .shared-link tr.group th { text-align: left; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 12px; }
 .shared-link td { vertical-align: top; overflow-wrap: anywhere; }
+.svc-box { border: 1px solid var(--line-soft); border-radius: 8px; padding: 12px 14px; margin-top: 14px; }
+.svc-box h3 { margin: 0 0 6px; }
+.icon-link { display: inline-flex; vertical-align: middle; margin-left: 6px; color: var(--muted); }
+.icon-link:hover { color: var(--text, inherit); }
+.pattern.wide { grid-column: 1 / -1; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

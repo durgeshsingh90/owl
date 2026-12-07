@@ -15,7 +15,8 @@ from app.bmchelix import catalog
 KEY = "shared_destinations"  # [{name, base}], saved in BMC Helix's settings
 # Development and stage run in the "nonp" account of a shared service, MTF and production in its "prod" account.
 ACCOUNT_OF_ENV = {"dev": "nonp", "stage": "nonp", "mtf": "prod", "prod": "prod"}
-DEFAULTS = [{"name": "SPM", "base": "mc-spm-edge-site"}, {"name": "SAS", "base": "mc-secureaccess"}]
+DEFAULTS = [{"name": "SPM", "base": "mc-spm-edge-site", "vpcs": {"dev": "vpc-09cd445520c1f9671"}},
+            {"name": "SAS", "base": "mc-secureaccess", "vpcs": {"dev": "vpc-04116607e476a70d0"}}]
 
 
 def matches(key, *names):
@@ -42,7 +43,8 @@ def clean(items):
         if not name or name.lower() in seen:
             continue
         seen.add(name.lower())
-        out.append({"name": name, "base": base})
+        vpcs = {e: str(v).strip()[:40] for e, v in (item.get("vpcs") or {}).items() if e in ACCOUNT_OF_ENV and str(v).strip()}
+        out.append({"name": name, "base": base, "vpcs": vpcs})
     return out
 
 
@@ -150,10 +152,13 @@ def destination(dest, env):
     account = known["account_id"]
     found = endpoint_services(account, "")
     found_all = found
-    if found:
+    pinned = (dest.get("vpcs") or {}).get(env, "")
+    why = ""
+    if found and pinned:  # a VPC set for this environment wins over guessing from names
+        found = [e for e in found if e["vpc_id"] == pinned]
+        why = "" if found else f"{pinned} is set for {env} but has no VPC endpoint service in {profile}."
+    elif found:
         found, why = for_env(found, env)
-    else:
-        why = ""
     out = {**base, "account_id": account, "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
            "endpoints": found or []}
     if found is None:
@@ -188,7 +193,70 @@ def build(project):
     out = []
     for dest in destinations():
         out.append({"key": dest["name"], "picked": bool(project) and matches(dest["name"], *picked_names),
-                    "base": dest.get("base", ""),
+                    "base": dest.get("base", ""), "vpcs": dest.get("vpcs") or {},
                     "envs": {env: {"source": source(project, env) if project else None, "destination": destination(dest, env)}
                              for env in catalog.ENVS}})
     return out
+
+
+def _first(values):
+    return ", ".join(dict.fromkeys(str(v) for v in values if v not in (None, "", [])))
+
+
+def workbook(project, env, services):
+    """The connectivity sheet for one environment as .xlsx bytes: for each shared service a Source table (the project's
+    account, VPC, region) and a Destination table (account, VPC, DNS name, ports, VPC endpoint service name)."""
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    label = catalog.ENV_LABELS.get(env, env)
+    names = " & ".join(s["key"] for s in services)
+    ws = Workbook().active
+    ws.title = label[:30]
+    ws.column_dimensions["A"].width = 34
+    ws.column_dimensions["B"].width = 60
+    line = Side(style="thin")
+    box = Border(left=line, right=line, top=line, bottom=line)
+    ws.merge_cells("A1:B1")
+    ws["A1"] = f"AWS VPC to VPC connectivity (From {project['name']} To {names} - {label})"
+    ws["A1"].font = Font(bold=True, size=14, underline="single")
+    ws["A1"].alignment = Alignment(horizontal="center", wrap_text=True)
+    ws.row_dimensions[1].height = 36
+    row = 3
+
+    def table(title, items):
+        nonlocal row
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+        ws.cell(row, 1, title).font = Font(bold=True)
+        ws.cell(row, 1).alignment = Alignment(horizontal="center")
+        for c in (1, 2):
+            ws.cell(row, c).border = box
+        row += 1
+        for lab, val in items:
+            ws.cell(row, 1, lab).border = box
+            cell = ws.cell(row, 2, val)
+            cell.border = box
+            cell.number_format = "@"  # account numbers and ports stay text
+            cell.alignment = Alignment(horizontal="left", wrap_text=True)
+            row += 1
+        row += 1
+
+    for n, svc in enumerate(services, 1):
+        e = svc["envs"][env]
+        src, dst = e["source"] or {}, e["destination"]
+        eps = dst.get("endpoints") or []
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+        head = ws.cell(row, 1, f"Connectivity #{n} - {project['name']} {label} to {svc['key']} {'Prod' if ACCOUNT_OF_ENV[env] == 'prod' else 'Non P'}")
+        head.fill = PatternFill("solid", fgColor="D4E83A")
+        head.font = Font(bold=True)
+        row += 1
+        table("Source", [("AWS account no", src.get("account_id", "")), ("VPC id (env)", src.get("vpc_id", "")), ("Region", src.get("region", ""))])
+        table("Destination", [("AWS account no", dst.get("account_id", "")), ("VPC id (env)", _first(x["vpc_id"] for x in eps)),
+                              ("DNS name/URL", _first(x["dns_name"] for x in eps)),
+                              ("Destination Ports", _first(p for x in eps for p in x["ports"])),
+                              ("VPC endpoint service name", _first(x["endpoint_service_name"] for x in eps))])
+    out = io.BytesIO()
+    ws.parent.save(out)
+    return out.getvalue()
