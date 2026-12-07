@@ -214,19 +214,54 @@ def family_query(slug):
     return s, first.get("profile") or first["account"]
 
 
+def service_family(s):
+    """Every account of the service as ~/.aws/config and AWS Inventory have it now: the environments of each of its
+    accounts' families, plus any account of the service the config does not know (picked from AWS Inventory)."""
+    from app.api import aws_inventory, aws_inventory_home as home
+
+    members, seen, found_any = [], set(), False
+    for p in s["places"]:
+        key = p.get("profile") or p.get("account")
+        if not key:
+            continue
+        family = aws_family(key)
+        found_any = found_any or family["found"]
+        for m in family["members"]:
+            if m["profile"] not in seen:
+                seen.add(m["profile"])
+                members.append(m)
+    _, remembered = aws_inventory.saved()
+    state = home.ui()
+    for p in s["places"]:
+        profile = p.get("profile")
+        if profile and profile not in seen:  # in the service, not in the config file
+            seen.add(profile)
+            here = profile in remembered
+            members.append({"profile": profile, "account_id": p.get("account", ""), "env_word": p.get("env", ""),
+                            "in_inventory": here, "inventory_profile": profile if here else "",
+                            **({"shared": home.meta(state, profile)["shared"],
+                                "is_shared": home.is_shared(state, profile, p.get("account", ""))} if here else {})})
+    return {"found": found_any or bool(members), "members": members}
+
+
 @router.get("/services/{slug}/aws-status")
 def aws_status(slug: str):
-    """The service's environments as ~/.aws/config has them now, and which ones AWS Inventory has."""
-    return aws_family(family_query(slug)[1])
+    """The service's accounts (all of them) as ~/.aws/config has them now, and which ones AWS Inventory has."""
+    s = store.service(slug)
+    if s is None or s["platform"] != "aws":
+        raise HTTPException(404, "AWS service not found.")
+    return service_family(s)
 
 
 @router.post("/services/{slug}/relink")
 def aws_relink(slug: str):
-    """Read the AWS config again: environments created since are added to the service."""
-    s, query = family_query(slug)
-    found = aws_family(query)
+    """Read the AWS config again: environments created since are added to the service; its accounts stay."""
+    s = store.service(slug)
+    if s is None or s["platform"] != "aws":
+        raise HTTPException(404, "AWS service not found.")
+    found = service_family(s)
     if not found["found"]:
-        raise HTTPException(404, "The account is no longer in the AWS config.")
+        raise HTTPException(404, "The accounts are no longer in the AWS config.")
     store.link_aws_service(s["name"], members_for(found), slug=slug)
     return {"slug": slug, **found}
 

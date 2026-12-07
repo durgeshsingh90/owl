@@ -117,6 +117,11 @@ class AwsConfigTest(unittest.TestCase):
         s = self.client.get(f"{api}/services/{r.json()['slug']}").json()
         self.assertEqual([(p["profile"], p["account"], p["region"]) for p in s["places"]],
                          [("mc-secureaccess-dev", DEV, "eu-west-1"), ("payments-prod", OTHER, "us-east-1")])
+        # Every account of the picked list is in the status, not only the first one's family.
+        status = self.client.get(f"{api}/services/{r.json()['slug']}/aws-status").json()
+        got = {m["profile"]: m["in_inventory"] for m in status["members"]}
+        self.assertTrue(got["mc-secureaccess-dev"] and got["payments-prod"])
+        self.assertIn("is_shared", next(m for m in status["members"] if m["profile"] == "payments-prod"))
         self.assertEqual(self.client.post(f"{api}/aws/services/accounts", json={"profiles": ["nope"]}).status_code, 404)
         self.assertEqual(self.client.post(f"{api}/aws/services/accounts", json={"profiles": []}).status_code, 422)
 
