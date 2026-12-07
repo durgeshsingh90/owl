@@ -127,11 +127,8 @@ class SharedLinkTest(unittest.TestCase):
         self.assertIn("No AWS account", built["SPM"]["envs"]["stage"]["source"]["note"])
         self.assertTrue(sharedlink.matches("spm", "Mc SPM service") and not sharedlink.matches("spm", "spmx") and not sharedlink.matches("", "x"))
 
-    def test_clean_keeps_a_name_and_a_base_and_defaults_are_spm_and_sas(self):
-        self.assertEqual(sharedlink.clean([{"name": " SPM  ", "base": " mc-spm-edge-site "}, {"name": "spm"}, {"name": ""}]),
-                         [{"name": "SPM", "base": "mc-spm-edge-site", "vpcs": {}}])
-        self.assertEqual(sharedlink.clean([{"name": "A", "vpcs": {"dev": " vpc-1 ", "x": "y", "prod": ""}}])[0]["vpcs"], {"dev": "vpc-1"})
-        self.assertEqual([d["name"] for d in sharedlink.DEFAULTS], ["SPM", "SAS"])
+    def test_spm_and_sas_are_fixed(self):
+        self.assertEqual([d["name"] for d in sharedlink.destinations()], ["SPM", "SAS"])
 
 
 if __name__ == "__main__":

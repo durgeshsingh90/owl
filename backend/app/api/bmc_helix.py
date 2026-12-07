@@ -128,9 +128,11 @@ class ChangeDetails(BaseModel):
     reference: str = Field("", max_length=200)
     change_owner: str = Field("", max_length=200)
     justification: str = Field("", max_length=5000)
+    summary: str = Field("", max_length=500)  # the change template: what the change record's Summary and Description say
+    description: str = Field("", max_length=5000)
 
 
-DETAIL_FIELDS = ("reference", "change_owner", "justification")
+DETAIL_FIELDS = ("reference", "change_owner", "justification", "summary", "description")
 
 
 def pattern_details(use_case):
@@ -682,27 +684,6 @@ def delete_rule(rule_id: str):
 
 
 # ------------------------------------------------------------------ connections
-
-
-class Destination(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
-    base: str = Field("", max_length=120)  # the profile base: mc-spm-edge-site for mc-spm-edge-site-nonp / -prod
-    vpcs: dict[str, str] = Field(default_factory=dict)  # a VPC id set for an environment: it wins over matching by name
-
-
-class Destinations(BaseModel):
-    destinations: list[Destination] = Field(max_length=30)
-
-
-@router.put("/shared-destinations")
-def save_shared_destinations(value: Destinations):
-    """The shared services shown on AWS > Shared services: a name and the profile base of its nonp and prod accounts."""
-    from app.bmchelix import sharedlink
-
-    store.ensure()
-    items = sharedlink.clean([d.model_dump() for d in value.destinations])
-    store.save_settings({sharedlink.KEY: items})
-    return {"destinations": items}
 
 
 @router.get("/shared-links")

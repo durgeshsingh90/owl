@@ -12,11 +12,10 @@ from contextlib import closing
 
 from app.bmchelix import catalog
 
-KEY = "shared_destinations"  # [{name, base}], saved in BMC Helix's settings
 # Development and stage run in the "nonp" account of a shared service, MTF and production in its "prod" account.
 ACCOUNT_OF_ENV = {"dev": "nonp", "stage": "nonp", "mtf": "prod", "prod": "prod"}
 DEFAULTS = [{"name": "SPM", "base": "mc-spm-edge-site", "vpcs": {"dev": "vpc-09cd445520c1f9671"}},
-            {"name": "SAS", "base": "mc-secureaccess", "vpcs": {"dev": "vpc-04116607e476a70d0"}}]
+            {"name": "SAS", "base": "mc-secureaccess", "vpcs": {"dev": "vpc-04116607e476a70d0", "stage": "vpc-03d0c7a172536b237"}}]
 
 
 def matches(key, *names):
@@ -26,26 +25,8 @@ def matches(key, *names):
 
 
 def destinations():
-    """The shared services shown: what was saved, else SPM and SAS."""
-    from app.bmchelix import store
-
-    value = store.settings().get(KEY)
-    return value if isinstance(value, list) else [dict(d) for d in DEFAULTS]
-
-
-def clean(items):
-    """The destinations as saved: a name, and the profile base its accounts are named after (mc-spm-edge-site for
-    mc-spm-edge-site-nonp and mc-spm-edge-site-prod)."""
-    out, seen = [], set()
-    for item in items or []:
-        name = " ".join(str(item.get("name", "")).split())[:60]
-        base = str(item.get("base", "")).strip()[:120]
-        if not name or name.lower() in seen:
-            continue
-        seen.add(name.lower())
-        vpcs = {e: str(v).strip()[:40] for e, v in (item.get("vpcs") or {}).items() if e in ACCOUNT_OF_ENV and str(v).strip()}
-        out.append({"name": name, "base": base, "vpcs": vpcs})
-    return out
+    """The shared services shown: SPM and SAS, fixed (ask for a change)."""
+    return [dict(d) for d in DEFAULTS]
 
 
 def profile_of(dest, env):

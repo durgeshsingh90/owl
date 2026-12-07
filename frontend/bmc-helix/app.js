@@ -772,26 +772,13 @@
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
           <div class="chips">${u.rule_sets.length ? u.rule_sets.map(s => `<span class="chip">${esc(setNames[s] || s)}</span>`).join("") : '<span class="muted">No rule sets</span>'}${u.reaches_onprem ? '<span class="chip plain">Reaches on-prem</span>' : ""}</div>
-          <details><summary class="link-button" style="text-decoration:none">Edit</summary>
+          <details><summary class="link-button" style="text-decoration:none">Change template</summary>
             <form class="form use-case-form" data-code="${esc(u.code)}" style="margin-top:10px">
-              <label class="field">Name<input type="text" name="name" value="${esc(u.name)}"></label>
-              <label class="field">Description<textarea name="description" rows="3">${esc(u.description)}</textarea></label>
-              <label class="field">Also involves<input type="text" name="also_involves" value="${esc(u.also_involves)}"></label>
-              <label class="field">Status<select name="status">${["approved", "proposed", "draft"].map(s => `<option${s === u.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
-              <fieldset><legend>Rule sets</legend><div class="toggles">${sets.rule_sets.map(s => `<label class="toggle"><input type="checkbox" name="rule_sets" value="${esc(s.id)}"${u.rule_sets.includes(s.id) ? " checked" : ""}>${esc(s.name)}</label>`).join("")}</div></fieldset>
-              <label class="toggle" style="align-self:flex-start"><input type="checkbox" name="reaches_onprem"${u.reaches_onprem ? " checked" : ""}>Reaches on-prem (asks for zones)</label>
-              ${changeDetailsFields(u)}
-              <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save use case and change details</button>
+              <label class="field">Summary<input type="text" name="cd_summary" value="${esc((u.change_details || {}).summary || "")}" placeholder="Used as the change record's Summary"></label>
+              <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
+              <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-            <form class="form use-case-extras" data-code="${esc(u.code)}" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:14px">
-              <label class="field">Steps (become a project's work items)<textarea name="steps" rows="5" placeholder="Step | Team, one per line">${esc(u.steps.map(x => x.team ? `${x.name} | ${x.team}` : x.name).join("\n"))}</textarea><small>One step per line: <code>Step | Team</code>.</small></label>
-              <div class="field">Excel template
-                <div class="actions">${u.excel_template ? `<a href="${API}/use-cases/${encodeURIComponent(u.code)}/template">${esc(u.excel_template)}</a><button type="button" class="link-button" data-remove-template="${esc(u.code)}">Remove</button>` : '<span class="muted" style="font-weight:400">None: the default workbook is used</span>'}
-                <input type="file" accept=".xlsx" data-template="${esc(u.code)}" aria-label="Upload Excel template for ${esc(u.code)}"></div></div>
-              <label class="field">Cell map (JSON)<textarea name="excel_map" rows="4" class="mono" placeholder='{"B2": "{project_name}", "Details!C4": "{account_id}"}'>${esc(Object.keys(u.excel_map).length ? JSON.stringify(u.excel_map, null, 2) : "")}</textarea>
-                <small>Which cell gets which value. Placeholders are listed on Connections › Smart IT automation.</small></label>
-              <div class="form-message"></div><button type="submit" class="button small" style="align-self:flex-start">Save steps and Excel map</button>
-            </form></details>${u.code === "UC-4" ? linksHtml : ""}</article>`).join("");
+</details>${u.code === "UC-4" ? linksHtml : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -808,11 +795,10 @@
       const pid = params.has("project") ? params.get("project") : (() => { try { return localStorage.getItem("bmc-link-project") || ""; } catch (e) { return ""; } })();
       const chosen = mine.some(p => String(p.id) === String(pid)) ? pid : "";
       try { localStorage.setItem("bmc-link-project", chosen); } catch (e) { /* optional */ }
-      const [data, inv] = await Promise.all([call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`),
-        call("/inventory/aws/accounts").catch(() => ({accounts: []}))]);
+      const data = await call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`);
       const picked = data.services.filter(x => x.picked);
       const shown = chosen && picked.length ? picked : data.services;
-      const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
+      const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono copy" data-copy="${esc(x)}" title="Click to copy">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
       // One container per shared service (SPM, SAS), each with the project's Source and that service's Destination.
       // With a project chosen only its environments are shown; each environment has an export icon (.xlsx).
       const envs = chosen ? data.envs.filter(e => shown.some(svc => svc.envs[e].source && svc.envs[e].source.account_id)) : data.envs;
@@ -832,24 +818,12 @@
             ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}</div>`;
       };
-      // The profile bases in AWS Inventory: mc-spm-edge-site for mc-spm-edge-site-nonp and mc-spm-edge-site-prod.
-      const bases = [...new Set((inv.accounts || []).map(a => a.profile || "").filter(n => /-(nonp|prod)$/i.test(n)).map(n => n.replace(/-(nonp|prod)$/i, "")))].sort();
-      const editor = d => `<fieldset class="dest-edit" data-dest><div class="form-grid">
-          <label class="field">Name<input type="text" name="name" value="${esc(d.key)}" autocomplete="off" placeholder="SPM"></label>
-          <label class="field">AWS account profile<input type="text" name="base" list="dest-bases" value="${esc(d.base || "")}" autocomplete="off" placeholder="mc-spm-edge-site"></label></div>
-        <p class="muted" style="margin:0">Uses <span class="mono">${esc(d.base || "…")}-nonp</span> for Dev and Stage, <span class="mono">${esc(d.base || "…")}-prod</span> for MTF and Prod. Optionally pin the VPC of an environment; empty means pick it by name or tag.</p>
-        <div class="form-grid">${data.envs.map(e => `<label class="field">${esc(data.env_labels[e])} VPC id<input type="text" data-vpc="${e}" value="${esc((d.vpcs || {})[e] || "")}" autocomplete="off" placeholder="vpc-…"></label>`).join("")}</div>
-        <button type="button" class="button small danger" data-remove-dest>Remove</button></fieldset>`;
       return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
         <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.map(container).join("") || `<p class="muted">No shared services yet. Add one below.</p>`}
-        <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit shared services</summary>
-          <form class="form" id="dest-form" style="margin-top:10px">${data.services.map(editor).join("")}
-            <div class="actions"><button type="button" class="button small" id="dest-add">Add a shared service</button>
-              <button type="submit" class="button small primary">Save</button><span class="form-message" id="dest-msg"></span></div></form>
-          <datalist id="dest-bases">${bases.map(b => `<option value="${esc(b)}">`).join("")}</datalist><template id="dest-template">${editor({key: "", base: "", vpcs: {}})}</template></details></div>`;
+        ${shown.map(container).join("")}
+</div>`;
     }
 
     view.innerHTML = `
@@ -874,6 +848,17 @@
             <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
       </section>`;
 
+    const links = $("#shared-links");
+    if (links) links.addEventListener("click", async event => {
+      const el = event.target.closest("[data-copy]");
+      if (!el || el.dataset.busy) return;
+      const text = el.dataset.copy;
+      try { await navigator.clipboard.writeText(text); }
+      catch (e) { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); } catch (x) { /* nothing to do */ } t.remove(); }
+      el.dataset.busy = "1"; el.textContent = "Copied"; el.classList.add("copied");
+      setTimeout(() => { el.textContent = text; el.classList.remove("copied"); delete el.dataset.busy; }, 1000);
+    });
+
     const search = $("#pattern-search"), results = $("#pattern-results"), body = $("#pattern-body");
     if (search) {
       const PLATFORM = {aws: "AWS", azure: "Azure", onprem: "On-prem"};
@@ -895,29 +880,15 @@
       search.addEventListener("input", run);
     }
 
-    const destForm = $("#dest-form");
-    if (destForm) {
-      const wire = root => root.querySelectorAll("[data-remove-dest]").forEach(b => { b.onclick = () => b.closest("[data-dest]").remove(); });
-      wire(destForm);
-      $("#dest-add").addEventListener("click", () => { destForm.querySelector(".actions").before($("#dest-template").content.cloneNode(true)); wire(destForm); });
-      destForm.addEventListener("submit", async event => {
-        event.preventDefault();
-        const msg = $("#dest-msg");
-        const destinations = [...destForm.querySelectorAll("[data-dest]")].map(f => ({name: f.querySelector('[name="name"]').value.trim(),
-          base: f.querySelector('[name="base"]').value.trim(),
-          vpcs: Object.fromEntries([...f.querySelectorAll("[data-vpc]")].map(i => [i.dataset.vpc, i.value.trim()]).filter(([, v]) => v))})).filter(d => d.name);
-        try { await call("/shared-destinations", "PUT", {destinations}); route(); }
-        catch (e) { msg.className = "form-message error"; msg.textContent = e.message; }
-      });
-    }
     const linkSelect = $("#link-project");
     if (linkSelect) linkSelect.addEventListener("change", () => { location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
     view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {
       event.preventDefault();
       const fd = new FormData(form);
-      const body = {name: fd.get("name"), description: fd.get("description"), also_involves: fd.get("also_involves"), status: fd.get("status"),
-        rule_sets: fd.getAll("rule_sets"), reaches_onprem: fd.get("reaches_onprem") === "on",
-        change_details: Object.fromEntries([...DETAIL.map(([k]) => k), "justification"].map(k => [k, String(fd.get("cd_" + k) || "")]))};
+      const u = cat.use_cases.find(x => x.code === form.dataset.code);
+      const body = {name: u.name, description: u.description, also_involves: u.also_involves, status: u.status,
+        rule_sets: u.rule_sets, reaches_onprem: !!u.reaches_onprem,
+        change_details: {...(u.change_details || {}), summary: String(fd.get("cd_summary") || ""), description: String(fd.get("cd_description") || "")}};
 
       try { await call(`/use-cases/${encodeURIComponent(form.dataset.code)}`, "PUT", body); route(); }
       catch (error) { showError(form.querySelector(".form-message"), error); }

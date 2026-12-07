@@ -106,11 +106,18 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(data["services"][1]["envs"]["prod"]["destination"]["profile"], "mc-secureaccess-prod")
         self.assertIsNone(self.client.get(f"{API}/shared-links").json()["services"][0]["envs"]["dev"]["source"])
         self.assertEqual(self.client.get(f"{API}/shared-links", params={"project_id": 99}).status_code, 404)
-        saved = self.client.put(f"{API}/shared-destinations", json={"destinations": [{"name": "Hub", "base": "mc-hub"}]}).json()
-        self.assertEqual(saved["destinations"], [{"name": "Hub", "base": "mc-hub", "vpcs": {}}])
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "dev"}).status_code, 200)
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "zzz"}).status_code, 404)
-        self.assertEqual([s["key"] for s in self.client.get(f"{API}/shared-links").json()["services"]], ["Hub"])
+
+    def test_change_template_summary_and_description_reach_the_change_record(self):
+        code = "UC-1"
+        uc = next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"] if u["code"] == code)
+        body = {"name": uc["name"], "description": uc["description"], "also_involves": uc["also_involves"], "status": uc["status"],
+                "rule_sets": uc["rule_sets"], "reaches_onprem": uc["reaches_onprem"],
+                "change_details": {"summary": "Open VPC link", "description": "Template text"}}
+        self.assertEqual(self.client.put(f"{API}/use-cases/{code}", json=body).status_code, 200)
+        got = next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"] if u["code"] == code)
+        self.assertEqual((got["change_details"]["summary"], got["change_details"]["description"]), ("Open VPC link", "Template text"))
 
     def test_new_project_is_ready_for_dev_only(self):
         data = self.create()
@@ -147,7 +154,7 @@ class ChangePilotTest(unittest.TestCase):
             "reaches_onprem": uc["reaches_onprem"], "change_details": details})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"]
-                              if u["code"] == "UC-7")["change_details"], details)
+                              if u["code"] == "UC-7")["change_details"], {**details, "summary": "", "description": ""})
         got = self.client.get(f"{API}/projects/{p['project']['id']}").json()["project"]
         self.assertEqual((got["reference"], got["change_owner"], got["justification"]),
                          ("JIRA-77", "Pattern Owner", "Approved pattern work"))

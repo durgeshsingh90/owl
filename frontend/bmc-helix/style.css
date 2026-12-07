@@ -190,3 +190,6 @@ fieldset.invalid legend{color:var(--bad)}
 .icon-link:hover { color: var(--text, inherit); }
 .pattern.wide { grid-column: 1 / -1; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.shared-link .copy { cursor: copy; border-radius: 4px; padding: 0 2px; }
+.shared-link .copy:hover { background: var(--line-soft); }
+.shared-link .copy.copied { color: var(--ok, #1a7f37); font-weight: 600; }
