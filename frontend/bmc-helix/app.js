@@ -823,9 +823,9 @@
         const notes = svcs.flatMap(svc => envs.map(e => svc.envs[e].destination.note)).filter(Boolean)
           .concat(envs.map(e => svcs[0].envs[e].source && svcs[0].envs[e].source.note).filter(Boolean));
         return `<div class="table-box"><table class="found shared-link"><thead><tr><th></th>${envs.map(e => `<th>${esc(data.env_labels[e])}</th>`).join("")}</tr></thead><tbody>
-          ${rows("Source · the project", [["AWS account number", src("account_id")], ["VPC id", src("vpc_id")], ["Region", src("region")]], svcs[0])}
-          ${svcs.map(svc => rows(`Destination · ${esc(svc.key)}${svc.picked ? " (picked by the project)" : ""}`, [["AWS account number", dest("account_id")], ["Profile", dest("profile")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
-            ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]], svc)).join("")}</tbody></table></div>
+          ${rows("Source · selected account", [["AWS account no", src("account_id")], ["VPC id (env)", src("vpc_id")], ["Region", src("region")]], svcs[0])}
+          ${svcs.map(svc => rows(`Destination · ${esc(svc.key)}${svc.picked ? " (picked by the project)" : ""}`, [["AWS account no", dest("account_id")], ["VPC id (env)", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
+            ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]], svc)).join("")}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
       };
       // The profile bases in AWS Inventory: mc-spm-edge-site for mc-spm-edge-site-nonp and mc-spm-edge-site-prod.
