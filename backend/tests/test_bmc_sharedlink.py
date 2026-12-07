@@ -78,6 +78,11 @@ class SharedLinkTest(unittest.TestCase):
                        (SPM_DEV, "eu-west-1", "x", type_, rid, name, rid if "load" in type_ else "", vpc, json.dumps(data)))
         return db
 
+    def test_work_vpc_is_dev_and_the_other_nonp_vpc_is_stage(self):
+        eps = [{"vpc_id": "a", "hints": "mastercard-nonp-work-default-vpc"}, {"vpc_id": "b", "hints": "mastercard-nonp-nonp-default-vpc"}]
+        self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "dev")[0]], ["a"])
+        self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "stage")[0]], ["b"])
+
     def test_vpcs_that_name_no_environment_are_all_shown_with_a_note(self):
         self.assertEqual(sharedlink.env_in("mc-nonprod-vpc"), set())
         eps = [{"hints": "a"}, {"hints": "b"}]

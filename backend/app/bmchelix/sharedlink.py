@@ -78,7 +78,7 @@ def _text(name, data):
 
 
 # What each environment is called in names and tags. Whole words only, so "nonprod" is not prod.
-ENV_WORDS = {"dev": ("dev", "development"), "stage": ("stage", "stg", "staging", "uat"), "mtf": ("mtf",), "prod": ("prod", "production", "prd")}
+ENV_WORDS = {"dev": ("dev", "development", "work"), "stage": ("stage", "stg", "staging", "uat"), "mtf": ("mtf",), "prod": ("prod", "production", "prd")}
 
 
 def env_in(text):
