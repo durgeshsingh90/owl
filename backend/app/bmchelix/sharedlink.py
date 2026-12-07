@@ -63,12 +63,49 @@ def endpoint_services(account_id, region=""):
         return []
 
 
+def _text(name, data):
+    """The words a resource is named and tagged with (its Name, the tag keys and values), lower case."""
+    words = [str(name or "")]
+    try:
+        d = json.loads(data) if isinstance(data, str) else dict(data or {})
+    except ValueError:
+        d = {}
+    for t in d.get("Tags") or d.get("TagList") or []:
+        if isinstance(t, dict):
+            words += [str(t.get("Key", "")), str(t.get("Value", ""))]
+    words += [str(d.get("LoadBalancerName", ""))]
+    return " ".join(words).lower()
+
+
+# What each environment is called in names and tags. Whole words only, so "nonprod" is not prod.
+ENV_WORDS = {"dev": ("dev", "development"), "stage": ("stage", "stg", "staging", "uat"), "mtf": ("mtf",), "prod": ("prod", "production", "prd")}
+
+
+def env_in(text):
+    """The environments a text names."""
+    return {e for e, words in ENV_WORDS.items() if any(re.search(rf"(?<![a-z0-9]){w}(?![a-z0-9])", text) for w in words)}
+
+
+def for_env(endpoints, env):
+    """The endpoint services of an account that belong to one environment: those whose VPC, load balancer or service
+    names and tags name it; else those that name no environment at all. Returns (endpoints, note)."""
+    named = [e for e in endpoints if env in env_in(e.get("hints", ""))]
+    if named:
+        return named, ""
+    plain = [e for e in endpoints if not env_in(e.get("hints", ""))]
+    if plain:
+        return plain, ("" if len(plain) == 1 else f"{len(plain)} VPCs here name no environment; tag or name them with the environment (dev, stage, mtf, prod).")
+    return [], f"No VPC in this account is named or tagged for {ENV_WORDS[env][0]}."
+
+
 def _endpoint_services(db, account_id, region):
     with closing(db):
         services = db.execute("SELECT region, resource_id, name, data FROM resources WHERE account_id = ? AND type = 'ec2/vpc_endpoint_services' "
                               "ORDER BY region, resource_id", (account_id,)).fetchall()
         balancers = {r["arn"]: r for r in db.execute(
-            "SELECT arn, vpc_id, data FROM resources WHERE account_id = ? AND type = 'elbv2/load_balancers'", (account_id,))}
+            "SELECT arn, vpc_id, name, data FROM resources WHERE account_id = ? AND type = 'elbv2/load_balancers'", (account_id,))}
+        vpc_text = {r["resource_id"]: _text(r["name"], r["data"]) for r in db.execute(
+            "SELECT resource_id, name, data FROM resources WHERE account_id = ? AND type = 'ec2/vpcs'", (account_id,))}
         ports = {}
         for r in db.execute("SELECT data FROM resources WHERE account_id = ? AND type = 'elbv2/listeners'", (account_id,)):
             try:
@@ -90,7 +127,9 @@ def _endpoint_services(db, account_id, region):
         lb_data = json.loads(lb["data"]) if lb else {}
         dns = d.get("PrivateDnsName") or lb_data.get("DNSName") or next(iter(d.get("BaseEndpointDnsNames") or []), "")
         found = sorted({p for a in arns for p in ports.get(a, ())})
-        out.append({"region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceName", ""),
+        vpc = (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", "")
+        hints = " ".join([_text(r["name"], r["data"]), _text(lb["name"], lb["data"]) if lb else "", vpc_text.get(vpc, "")])
+        out.append({"hints": hints, "region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceName", ""),
                     "vpc_id": (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", ""), "dns_name": dns,
                     "private_dns_name": d.get("PrivateDnsName", ""), "ports": found})
     return out
@@ -110,12 +149,19 @@ def destination(dest, env):
         return {**base, "endpoints": [], "note": f"{profile} is not in AWS Inventory."}
     account = known["account_id"]
     found = endpoint_services(account, "")
+    found_all = found
+    if found:
+        found, why = for_env(found, env)
+    else:
+        why = ""
     out = {**base, "account_id": account, "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
            "endpoints": found or []}
     if found is None:
         out["note"] = "AWS Inventory has no database yet; sync it."
-    elif not found:
+    elif not found_all:
         out["note"] = f"AWS Inventory has no VPC endpoint service for {profile}; sync that account."
+    elif why:
+        out["note"] = why
     return out
 
 

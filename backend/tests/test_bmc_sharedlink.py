@@ -53,6 +53,38 @@ class SharedLinkTest(unittest.TestCase):
         self.assertEqual((e["vpc_id"], e["dns_name"], e["ports"], e["endpoint_service_name"]),
                          ("vpc-spm1", "spm.example.invalid", [443, 8443], "com.amazonaws.vpce.eu-west-1.vpce-svc-1"))
 
+    def test_a_second_vpc_goes_to_its_environment_by_name_or_tag_not_by_id(self):
+        def make():
+            return self.two_vpcs()
+
+        with patch("app.bmchelix.inventory.aws_accounts", return_value={"ready": True, "accounts": ACCOUNTS}), \
+                patch("app.bmchelix.inventory._aws_db", side_effect=lambda: (make(), "x")):
+            dev = sharedlink.destination(DEST, "dev")
+            stage = sharedlink.destination(DEST, "stage")
+        self.assertEqual([e["vpc_id"] for e in dev["endpoints"]], ["vpc-spm1"])
+        self.assertEqual([e["vpc_id"] for e in stage["endpoints"]], ["vpc-spm2"])
+
+    @staticmethod
+    def two_vpcs():
+        db = inventory_db()
+        nlb2 = NLB.replace("spm/abc", "spm2/def")
+        for rid, type_, name, vpc, data in [
+                ("vpce-svc-2", "ec2/vpc_endpoint_services", "", "", {"ServiceName": "com.amazonaws.vpce.eu-west-1.vpce-svc-2", "NetworkLoadBalancerArns": [nlb2],
+                                                                      "PrivateDnsName": "spm2.example.invalid"}),
+                (nlb2, "elbv2/load_balancers", "spm2", "vpc-spm2", {"DNSName": "x", "VpcId": "vpc-spm2"}),
+                ("vpc-spm1", "ec2/vpcs", "", "", {"Tags": [{"Key": "Name", "Value": "spm-dev-vpc"}]}),
+                ("vpc-spm2", "ec2/vpcs", "spm-nonprod-stage", "", {})]:
+            db.execute("INSERT INTO resources (account_id, region, service, type, resource_id, name, arn, vpc_id, data) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (SPM_DEV, "eu-west-1", "x", type_, rid, name, rid if "load" in type_ else "", vpc, json.dumps(data)))
+        return db
+
+    def test_vpcs_that_name_no_environment_are_all_shown_with_a_note(self):
+        self.assertEqual(sharedlink.env_in("mc-nonprod-vpc"), set())
+        eps = [{"hints": "a"}, {"hints": "b"}]
+        got, note = sharedlink.for_env(eps, "dev")
+        self.assertEqual((len(got), "name no environment" in note), (2, True))
+        self.assertEqual(sharedlink.for_env([{"hints": "x-prod"}], "dev")[0], [])
+
     def test_missing_pieces_are_said(self):
         self.assertIn("no VPC endpoint service", self.run_with(lambda: sharedlink.destination(DEST, "prod"))["note"])
         other = {"name": "SAS", "base": "mc-secureaccess"}
