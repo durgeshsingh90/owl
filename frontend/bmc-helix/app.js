@@ -812,18 +812,20 @@
       const picked = data.services.filter(x => x.picked);
       const shown = chosen && picked.length ? picked : data.services;
       const cell = values => { const v = [...new Set(values.filter(Boolean).map(String))]; return v.length ? v.map(x => `<span class="mono">${esc(x)}</span>`).join("<br>") : `<span class="muted">—</span>`; };
-      const table = svc => {
+      // One table: the project is the single Source; each shared service (SPM, SAS) is a Destination.
+      const table = svcs => {
         const envs = data.envs;
-        const rows = (title, items) => `<tr class="group"><th colspan="${envs.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
+        const rows = (title, items, svc) => `<tr class="group"><th colspan="${envs.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
           `<tr><th scope="row">${label}</th>${envs.map(e => `<td>${fn(svc.envs[e])}</td>`).join("")}</tr>`).join("");
         const src = f => d => d.source ? cell([d.source[f]]) : `<span class="muted">pick a project</span>`;
         const dest = f => d => cell([d.destination[f]]);
         const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
-        const notes = envs.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
+        const notes = svcs.flatMap(svc => envs.map(e => svc.envs[e].destination.note)).filter(Boolean)
+          .concat(envs.map(e => svcs[0].envs[e].source && svcs[0].envs[e].source.note).filter(Boolean));
         return `<div class="table-box"><table class="found shared-link"><thead><tr><th></th>${envs.map(e => `<th>${esc(data.env_labels[e])}</th>`).join("")}</tr></thead><tbody>
-          ${rows("Source · the project", [["AWS account number", src("account_id")], ["VPC id", src("vpc_id")], ["Region", src("region")]])}
-          ${rows(`Destination · ${esc(svc.key)}`, [["AWS account number", dest("account_id")], ["Profile", dest("profile")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
-            ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
+          ${rows("Source · the project", [["AWS account number", src("account_id")], ["VPC id", src("vpc_id")], ["Region", src("region")]], svcs[0])}
+          ${svcs.map(svc => rows(`Destination · ${esc(svc.key)}${svc.picked ? " (picked by the project)" : ""}`, [["AWS account number", dest("account_id")], ["Profile", dest("profile")], ["VPC id", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
+            ["Port number", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]], svc)).join("")}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}`;
       };
       // The profile bases in AWS Inventory: mc-spm-edge-site for mc-spm-edge-site-nonp and mc-spm-edge-site-prod.
@@ -834,10 +836,10 @@
         <p class="muted" style="margin:0">Uses <span class="mono">${esc(d.base || "…")}-nonp</span> for Dev and Stage, <span class="mono">${esc(d.base || "…")}-prod</span> for MTF and Prod.</p>
         <button type="button" class="button small danger" data-remove-dest>Remove</button></fieldset>`;
       return `<section class="card" id="shared-links" style="margin-top:16px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
-        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destination: the shared service's account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
+        <p class="muted" style="margin:2px 0 0">Source: the project's own account, VPC and region. Destinations: SPM and SAS, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.map(svc => `<h3 style="margin:14px 0 6px">${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>${table(svc)}`).join("") || `<p class="muted">No shared services yet. Add one below.</p>`}
+        ${shown.length ? table(shown) : `<p class="muted">No shared services yet. Add one below.</p>`}
         <details style="margin-top:14px"${data.services.length ? "" : " open"}><summary class="link-button" style="text-decoration:none">Edit shared services</summary>
           <form class="form" id="dest-form" style="margin-top:10px">${data.services.map(editor).join("")}
             <div class="actions"><button type="button" class="button small" id="dest-add">Add a shared service</button>
