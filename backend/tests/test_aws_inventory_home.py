@@ -123,10 +123,19 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(accounts, {"payments-nonp": 0, "payments-prod": 2})
             self.assertEqual(client.post(f"{API}/changes/seen", json={}).json()["new"], 0)
 
+    def test_creation_time_is_read_from_whatever_field_aws_uses(self):
+        from app.api.aws_inventory_home import created_of
+        self.assertEqual(created_of({"LaunchTime": "2026-03-02T10:00:00+00:00"}), "2026-03-02T10:00:00+00:00")
+        self.assertEqual(created_of('{"CreationTime": 1772445600000}'), "2026-03-02T10:00:00Z")
+        self.assertEqual(created_of({"CidrBlock": "10.0.0.0/16"}), "")
+        self.assertEqual(created_of("not json"), "")
+
     def test_best_match_for_an_ip(self):
         self.build()
         with TestClient(app) as client:
             body = client.get(f"{API}/search/best?q=10.20.14.37").json()
+            self.assertIn("created", body["best"])
+            self.assertTrue(all("created" in h for h in body["hits"]))
             self.assertTrue(body["is_ip"])
             best = body["best"]
             self.assertIn(best["type"], ("ec2/network_interfaces", "ec2/instances"))

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -747,6 +748,42 @@ def env_of_account(state, profile):
     return meta(state, profile)["env"] if profile else ""
 
 
+CREATED_KEYS = ("CreateTime", "CreationTime", "CreatedTime", "CreateDate", "CreationDate", "CreatedDate", "CreatedAt", "CreationTimestamp",
+                "CreationDateTime", "DateCreated", "InstanceCreateTime", "ClusterCreateTime", "LaunchTime", "CreatedOn", "Created")
+
+
+def created_of(data):
+    """When AWS says the resource was created, as an ISO time, or "" when the resource has no such field (VPCs, subnets,
+    security groups and hosted zones have none)."""
+    try:
+        d = json.loads(data) if isinstance(data, str) else dict(data or {})
+    except ValueError:
+        return ""
+    for key in CREATED_KEYS:
+        v = d.get(key)
+        if v in (None, "", 0):
+            continue
+        if isinstance(v, (int, float)):
+            try:
+                return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except (OverflowError, OSError, ValueError):
+                continue
+        return str(v)
+    return ""
+
+
+def add_created(db, rows):
+    """Put each result's AWS creation time on it as "created"."""
+    ids = [r["id"] for r in rows if r.get("id") is not None]
+    found = {}
+    for i in range(0, len(ids), 400):
+        chunk = ids[i:i + 400]
+        for r in db.execute(f"SELECT id, data FROM resources WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+            found[r["id"]] = created_of(r["data"])
+    for r in rows:
+        r["created"] = found.get(r.get("id"), "")
+
+
 @router.get("/search/best")
 def search_best(q: str = Query("", max_length=500), account: str = "", scope: str = "", limit: int = Query(100, ge=1, le=500)):
     """Search with a best match on top. Every word must match, as in /search; an exact value (an IP,
@@ -814,6 +851,9 @@ def search_best(q: str = Query("", max_length=500), account: str = "", scope: st
         for h in rows:
             kinds[h["kind"]] = kinds.get(h["kind"], 0) + 1
         best = best_details(db, rows[0], q, ip, state) if rows else None
+        add_created(db, rows[:limit])
+        if best:
+            best["created"] = next((r["created"] for r in rows if r["id"] == best.get("id")), "")
     return {"ready": True, "query": q, "is_ip": bool(ip), "hits": rows[:limit], "total": len(rows),
             "kinds": sorted(kinds.items(), key=lambda kv: -kv[1]), "best": best}
 

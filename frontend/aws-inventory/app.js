@@ -29,6 +29,11 @@
     return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
   };
   // A run id (20261103T041200Z) or an ISO time, as "Nov 3 04:12".
+  // When AWS created a resource: the date, with the year. Empty when AWS gives none (VPCs, subnets, security groups, hosted zones).
+  const createdOn = value => {
+    const date = value ? new Date(value) : null;
+    return date && !Number.isNaN(date.getTime()) ? date.toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
+  };
   const when = value => {
     if (!value) return "never";
     const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec(value);
@@ -462,7 +467,7 @@
           return `<a class="result" href="#/resource/${h.id}">
             <span class="kind-icon">${esc(KIND_ICON[h.kind] || "•")}</span>
             <span class="result-main"><strong>${esc(h.name || h.resource_id)}</strong> <span class="mono muted">${esc(h.name ? h.resource_id : "")}</span>
-              <small>${esc(h.type)}${field ? ` · matched in <span class="mono">${esc(field)}</span>${rest.length ? `: <span class="mono">${highlight(rest.join(" = "), terms)}</span>` : ""}` : ""}</small></span>
+              <small>${esc(h.type)}${createdOn(h.created) ? ` · created ${esc(createdOn(h.created))}` : ""}${field ? ` · matched in <span class="mono">${esc(field)}</span>${rest.length ? `: <span class="mono">${highlight(rest.join(" = "), terms)}</span>` : ""}` : ""}</small></span>
             ${envPill(h.env)}
             <span class="result-acct">${esc(h.profile || h.account_id)}<small class="muted">${esc(h.region)}</small></span>
             <span class="result-why">${esc(h.why)}</span></a>`;
@@ -501,6 +506,7 @@
           ${b.subnet ? `<a class="button primary" href="#/subnets?${new URLSearchParams({account: b.account_id, vpc: (b.vpc || {}).resource_id || "", ip: isIp ? q : (b.private_ips[0] || "")})}">Show in subnet map</a>` : ""}</div>
       </div>
       <div class="facts">
+        ${createdOn(b.created) ? fact("Created in AWS", esc(createdOn(b.created))) : ""}
         ${ips ? fact(b.private_ips.length > 1 ? "Private IPs" : "Private IP", ips) : ""}
         ${fact("Subnet", res(b.subnet))}
         ${fact("VPC", res(b.vpc))}
