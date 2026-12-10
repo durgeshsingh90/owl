@@ -46,6 +46,40 @@ def endpoint_services(account_id, region=""):
         return []
 
 
+def _clean_dns(value):
+    value = str(value or "").lower().rstrip(".")
+    return value[len("dualstack."):] if value.startswith("dualstack.") else value
+
+
+def _records(db, account_id):
+    """The account's Route 53 records (name, what they point at), from the hosted zones in AWS Inventory."""
+    try:
+        rows = db.execute("SELECT d.name, d.record_values, d.alias_target FROM dns_records d JOIN resources r ON r.id = d.resource "
+                          "WHERE r.account_id = ? AND d.type IN ('A', 'AAAA', 'CNAME')", (account_id,)).fetchall()
+    except sqlite3.Error:
+        return []
+    out = []
+    for r in rows:
+        try:
+            values = json.loads(r["record_values"] or "[]")
+        except ValueError:
+            values = []
+        out.append((str(r["name"] or "").rstrip(".").replace("\\052", "*"), [_clean_dns(v) for v in values + [r["alias_target"]] if v]))
+    return out
+
+
+def _names_for(records, service_name, service_id, lb_dns):
+    """The DNS names that lead to an endpoint service: records pointing at its network load balancer, or at the
+    service itself (a record to the VPC endpoint of its service id)."""
+    lb = _clean_dns(lb_dns)
+    ids = [x for x in {str(service_id or "").lower(), str(service_name or "").lower().rsplit(".", 1)[-1]} if x.startswith("vpce-svc-")]
+    names = []
+    for name, targets in records:
+        if any((lb and t == lb) or any(i in t for i in ids) for t in targets) and name not in names:
+            names.append(name)
+    return sorted(names)
+
+
 def _text(name, data):
     """The words a resource is named and tagged with (its Name, the tag keys and values), lower case."""
     words = [str(name or "")]
@@ -97,6 +131,7 @@ def _endpoint_services(db, account_id, region):
                 continue
             if d.get("LoadBalancerArn") and d.get("Port"):
                 ports.setdefault(d["LoadBalancerArn"], set()).add(int(d["Port"]))
+        records = _records(db, account_id)
     out = []
     for r in services:
         if region and r["region"] != region:
@@ -112,8 +147,10 @@ def _endpoint_services(db, account_id, region):
         found = sorted({p for a in arns for p in ports.get(a, ())})
         vpc = (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", "")
         hints = " ".join([_text(r["name"], r["data"]), _text(lb["name"], lb["data"]) if lb else "", vpc_text.get(vpc, "")])
-        out.append({"hints": hints, "region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceName", ""),
-                    "vpc_id": (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", ""), "dns_name": dns,
+        names = _names_for(records, d.get("ServiceName", ""), r["resource_id"], lb_data.get("DNSName", ""))
+        out.append({"hints": hints, "record_names": names, "region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceId") or r["resource_id"] or d.get("ServiceName", "").rsplit(".", 1)[-1],
+                    "service_full_name": d.get("ServiceName", ""),
+                    "vpc_id": (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", ""), "dns_name": ", ".join(names) or dns,
                     "private_dns_name": d.get("PrivateDnsName", ""), "ports": found})
     return out
 
@@ -140,6 +177,8 @@ def destination(dest, env):
         why = "" if found else f"{pinned} is set for {env} but has no VPC endpoint service in {profile}."
     elif found:
         found, why = for_env(found, env)
+    if found and any(e.get("record_names") for e in found):  # the services with a DNS name are the ones in use
+        found = [e for e in found if e.get("record_names")]
     out = {**base, "account_id": account, "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
            "endpoints": found or []}
     if found is None:

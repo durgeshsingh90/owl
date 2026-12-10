@@ -23,6 +23,11 @@ def inventory_db():
         (SPM_DEV, "eu-west-1", "elbv2", "elbv2/listeners", "l1", "", "", "", {"LoadBalancerArn": NLB, "Port": 8443}),
         (SPM_DEV, "eu-west-1", "elbv2", "elbv2/listeners", "l2", "", "", "", {"LoadBalancerArn": NLB, "Port": 443}),
     ]
+    db.execute("CREATE TABLE dns_records (resource INTEGER, zone_id TEXT, zone_name TEXT, private_zone INTEGER, name TEXT, type TEXT, ttl INTEGER, "
+               "record_values TEXT, alias_target TEXT, lookup_status TEXT, lookup_addresses TEXT)")
+    db.execute("INSERT INTO resources (id, account_id, type, resource_id) VALUES (900, ?, 'route53/hosted_zones', 'z1')", (SPM_DEV,))
+    for name, target in [("spm.test.example.invalid.", "spm-nlb.example.invalid."), ("other.test.example.invalid.", "other-nlb.example.invalid.")]:
+        db.execute("INSERT INTO dns_records (resource, name, type, record_values, alias_target) VALUES (900, ?, 'A', '[]', ?)", (name, target))
     for acct, region, service, type_, rid, name, arn, vpc, data in rows:
         db.execute("INSERT INTO resources (account_id, region, service, type, resource_id, name, arn, vpc_id, data) VALUES (?,?,?,?,?,?,?,?,?)",
                    (acct, region, service, type_, rid, name, arn, vpc, json.dumps(data)))
@@ -50,8 +55,9 @@ class SharedLinkTest(unittest.TestCase):
         for env in ("mtf", "prod"):
             self.assertEqual(self.run_with(lambda: sharedlink.destination(DEST, env))["profile"], "mc-spm-edge-site-prod")
         e = d["endpoints"][0]
+        # The DNS name is the Route 53 record that points at the service's load balancer, not the load balancer's own name.
         self.assertEqual((e["vpc_id"], e["dns_name"], e["ports"], e["endpoint_service_name"]),
-                         ("vpc-spm1", "spm.example.invalid", [443, 8443], "com.amazonaws.vpce.eu-west-1.vpce-svc-1"))
+                         ("vpc-spm1", "spm.test.example.invalid", [443, 8443], "vpce-svc-1"))  # the service id, as in the sheet
 
     def test_a_second_vpc_goes_to_its_environment_by_name_or_tag_not_by_id(self):
         def make():
