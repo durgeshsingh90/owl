@@ -1852,7 +1852,8 @@
     const envRank = a => ["dev", "stage", "mtf", "prod"].indexOf(a.env);
     view.innerHTML = `<header class="head"><div><h1>Shared services</h1>
         <p>AWS accounts that other accounts use: Secure Access (SAS), SPM Edge, Transit Gateway, DNS. Mark an account as shared and it is listed here; accounts with the same name apart from <span class="mono">-nonp</span> / <span class="mono">-prod</span> form one service. BMC Helix projects pick these.</p></div>
-        <span id="shared-msg" class="muted" role="status"></span></header>
+        <span id="shared-msg" class="muted" role="status"></span>
+        ${others.length ? `<button class="button primary" type="button" id="share-all">Mark all ${others.length} as shared</button>` : ""}</header>
       ${families.size ? [...families.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([family, list]) => `<section class="card flush">
         <div class="card-head pad"><h2>${esc(family)}</h2><span class="muted">${plural(list.length, "account")}</span></div>
         <div class="table-box"><table class="accounts"><thead><tr><th>Account</th><th>Environment</th><th>Number</th><th>Last sync</th><th>Status</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
@@ -1871,6 +1872,11 @@
       catch (e) { msg.className = "error"; msg.textContent = e.message; }
     };
     view.querySelectorAll("[data-unshare]").forEach(b => b.addEventListener("click", () => flag(b.dataset.unshare, false)));
+    const all = $("#share-all");
+    if (all) all.addEventListener("click", async () => {
+      try { await send("/accounts/shared-all", "POST", {}); await sharedPage(); }
+      catch (e) { msg.className = "error"; msg.textContent = e.message; }
+    });
     const form = $("#share-form");
     if (form) form.addEventListener("submit", event => { event.preventDefault(); flag(form.profile.value, true); });
   }

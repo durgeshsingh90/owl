@@ -315,6 +315,13 @@ class SharedFlagTest(HomeScreensTest):
             home = client.get(f"{API}/home").json()["accounts"]
             self.assertEqual({a["family"] for a in home}, {"payments"})
 
+    def test_share_all_marks_every_account(self):
+        with TestClient(app) as client:
+            r = client.post(f"{API}/accounts/shared-all").json()
+            self.assertEqual((r["accounts"], r["services"]), (2, 1))
+            home = client.get(f"{API}/home").json()["accounts"]
+            self.assertTrue(all(a["is_shared"] for a in home))
+
     def test_accounts_in_a_shared_service_are_shared_by_default(self):
         with patch("app.onprem.store.aws_service_accounts", return_value=({"payments-nonp"}, set())), TestClient(app) as client:
             rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}

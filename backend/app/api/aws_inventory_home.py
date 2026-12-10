@@ -348,6 +348,22 @@ def set_shared(name: str, body: SharedFlag):
     return {"ok": True, "profile": profile, "shared": body.shared, "is_shared": shared, "service": service}
 
 
+@router.post("/accounts/shared-all")
+def share_all():
+    """Mark every account as shared (-nonp and -prod alike); one service record per name family."""
+    settings, remembered = inv.saved()
+    state = ui()
+    for p in remembered:
+        m = dict(state["accounts"].get(p) or {})
+        m["shared"] = True
+        state["accounts"][p] = m
+    save_ui(state)
+    families = {aws_config.split_name(p)[0]: p for p in remembered}
+    for p in families.values():
+        keep_service(state, p)
+    return {"ok": True, "accounts": len(remembered), "services": len(families)}
+
+
 def keep_service(state, profile):
     """A family of shared accounts (mc-spm-edge-site-nonp and -prod) is one shared service that BMC Helix projects can
     pick. Keeps its record in step with the accounts marked shared; returns its slug, "" when that did not work."""
