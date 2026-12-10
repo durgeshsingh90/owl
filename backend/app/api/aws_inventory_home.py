@@ -15,8 +15,11 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
+
+from app import aws_signin as signin_store
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -172,7 +175,8 @@ def home():
     sync = inv.sync_status()
     live = sync["status"] if sync["running"] else {}
     current = {(c.get("profile") if isinstance(c, dict) else c): c for c in live.get("current") or []}
-    login = login_status()
+    login = refresh_bulk(login_status())
+    signin = signin_store.all_rows()
     members = service_members()
     out = []
     for row in rows:
@@ -190,7 +194,13 @@ def home():
         lg = (login.get("profiles") or {}).get(profile)
         needs_login = row["status"] not in ("ok", "never synced") and not (lg and lg.get("status") == "ok"
                                                                          and (lg.get("at") or "") > (row.get("last_sync") or ""))
-        out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
+        sg = signin.get(profile) or {}
+        if sg.get("signed_in") == 1:
+            needs_login = False  # the sign-in table is the truth
+        elif sg.get("signed_in") == 0 and row.get("enabled", True):
+            needs_login = True
+        out.append({**row, **m, "signed_in": None if sg.get("signed_in") is None else bool(sg["signed_in"]),
+                    "signin_checked": sg.get("checked_at"), "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
                     "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
                     "prod": m["env"] == "prod", "family": aws_config.split_name(profile)[0], "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "", members)})
     enabled = [r for r in out if r["enabled"]]
@@ -238,8 +248,37 @@ def check_meta(name, env):
         raise HTTPException(400, "A display name is letters, digits, spaces and - _ . @ + ( ) /.")
 
 
+def add_siblings():
+    """Accounts are kept as families (mc-networking-prod, mc-networking-nonp, ...): when only some environments of a name
+    are saved and ~/.aws/config has the others, they are added too (no check; the number comes with the first sync).
+    Returns the profiles added. Never raises: this is a convenience on top of what the user asked for."""
+    added = []
+    try:
+        if inv.sync_status()["running"]:
+            return added
+        _, remembered = inv.saved()
+        have = set(remembered)
+        numbers = {e.get("account_id") for e in remembered.values() if e.get("account_id")}
+        bases = {aws_config.split_name(p)[0] for p in remembered}
+        for m in (aws_config.member(p) for p in aws_config.profiles()):
+            if m["base"] in bases and m["env_word"] and m["profile"] not in have and PROFILE.fullmatch(m["profile"]) \
+                    and not (m["account_id"] and m["account_id"] in numbers):
+                inv.script("aws_inventory.py", "add", m["profile"], "--no-check", timeout=120)
+                added.append(m["profile"])
+                have.add(m["profile"])
+    except Exception:  # noqa: BLE001
+        pass
+    return added
+
+
+@router.post("/accounts/discover")
+def discover_accounts():
+    """Add the other environments of the accounts already saved, as found in ~/.aws/config."""
+    return {"added": add_siblings()}
+
+
 @router.post("/accounts")
-def add_account(body: NewAccount, check: bool = True):
+def add_account(body: NewAccount, check: bool = True, siblings: bool = True):
     """aws_inventory.py add: saves the profile; its check reads the account number from AWS (check=False: save only;
     the number then comes with the first sync, after the login)."""
     if not PROFILE.fullmatch(body.profile):
@@ -255,10 +294,11 @@ def add_account(body: NewAccount, check: bool = True):
     state = ui()
     state["accounts"][body.profile] = {k: v for k, v in (("name", body.name.strip()), ("env", body.env)) if v}
     save_ui(state)
+    also = add_siblings() if siblings else []
     _, remembered = inv.saved()
     entry = remembered.get(body.profile) or {}
     line = next((l for l in said.splitlines() if l.startswith(body.profile)), said.strip().splitlines()[0] if said.strip() else "")
-    return {"ok": True, "profile": body.profile, "account_id": entry.get("account_id"),
+    return {"ok": True, "profile": body.profile, "account_id": entry.get("account_id"), "also_added": also,
             "warning": line.split("WARNING", 1)[1].strip() if "WARNING" in line else None}
 
 
@@ -302,7 +342,7 @@ def add_by_lookup(body: LookupAdd):
         if m["in_inventory"]:
             continue
         try:
-            add_account(NewAccount(profile=m["profile"], env=m["env"], regions=body.regions), check=False)  # login comes next
+            add_account(NewAccount(profile=m["profile"], env=m["env"], regions=body.regions), check=False, siblings=False)  # login comes next
             added.append(m["profile"])
         except HTTPException as error:
             failed.append({"profile": m["profile"], "error": str(error.detail)})
@@ -433,9 +473,9 @@ def result_path():
     return login_status_path().with_name("login-result.json")
 
 
-def builtin_command(profiles):
+def builtin_command(profiles, result=None):
     """python aws_login.py --result <file> profile ...: quoted the way the platform's shell wants."""
-    argv = [sys.executable, str(BUILTIN_LOGIN), "--result", str(result_path()), *profiles]
+    argv = [sys.executable, str(BUILTIN_LOGIN), "--result", str(result or result_path()), *profiles]
     return subprocess.list2cmdline(argv) if os.name == "nt" else " ".join(shlex.quote(a) for a in argv)
 
 
@@ -452,6 +492,42 @@ def login_status():
                           message="OWL was restarted while it ran, so its result is not known.")
             write_login(status)
     status["running"] = status.get("state") == "running"
+    return status
+
+
+CHECKING = set()
+
+
+def _check_in_background(profile):
+    try:
+        signed_in(profile)
+    finally:
+        CHECKING.discard(profile)
+
+
+def refresh_bulk(status):
+    """While Log in to all runs, the sessions themselves say who is already in: an account whose sts check passes is
+    done now, not when the whole run ends. Written to the sign-in table and to the run's own status."""
+    if not status.get("running"):
+        return status
+    waiting = [p for p, v in (status.get("profiles") or {}).items() if v.get("status") == "logging in"]
+    if not waiting:
+        return status
+    rows = signin_store.all_rows()
+    now = time.time()
+    stale = [p for p in waiting if now - (rows.get(p, {}).get("checked_at") or 0) > 4 and p not in CHECKING]
+    for p in stale:  # in the background: a check that hangs must not hold up the status poll
+        CHECKING.add(p)
+        threading.Thread(target=_check_in_background, args=(p,), daemon=True).start()
+    changed = False
+    for p in waiting:
+        if rows.get(p, {}).get("signed_in") == 1 and (rows[p].get("checked_at") or 0) > (status.get("t0") or 0):
+            status["profiles"][p] = {"status": "ok", "at": inv.now_iso(), "message": ""}
+            signin_store.set_task(p, "done", finished=inv.now_iso(), message="")
+            changed = True
+    if changed:
+        saved = {k: v for k, v in status.items() if k != "running"}
+        write_login(saved)
     return status
 
 
@@ -489,6 +565,11 @@ def finish_login(status, code):
     if failed and (code == 0 or any(profiles[p].get("message") for p in failed)):
         message = f"{len(failed)} did not log in: " + "; ".join(
             f"{p} ({profiles[p]['message']})" if profiles[p].get("message") else p for p in failed[:5])
+    for p, v in profiles.items():
+        try:
+            signin_store.set_task(p, "done" if v["status"] == "ok" else "failed", finished=at, message=v.get("message") or "")
+        except Exception:  # noqa: BLE001
+            pass
     status.update(state="done" if ok else "failed", finished=at, code=code,
                   message=f"Finished in {round(time.time() - status.get('t0', time.time()))} s" if ok else message,
                   profiles=profiles)
@@ -509,7 +590,7 @@ def login_settings(state):
 
 @router.get("/login")
 def get_login():
-    return {**login_status(), "settings": login_settings(ui()), "log": log_lines(8)}
+    return {**refresh_bulk(login_status()), "settings": login_settings(ui()), "log": log_lines(8)}
 
 
 @router.put("/login/settings")
@@ -535,6 +616,16 @@ class LoginCheck(BaseModel):
 
 
 def signed_in(profile):
+    """Asks AWS now and records the answer in the sign-in table (the one source of truth)."""
+    ok, why = ask_signed_in(profile)
+    try:
+        signin_store.record_check(profile, ok, why)
+    except Exception:  # noqa: BLE001 - the table is a cache of the truth; a failure to write it must not break a check
+        pass
+    return ok, why
+
+
+def ask_signed_in(profile):
     """(True, "") when the profile has a live session: the same aws sts get-caller-identity the login ends with;
     otherwise (False, the last line the command said, or why it could not run)."""
     env = {k: v for k, v in os.environ.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
@@ -600,9 +691,126 @@ def start_login(body: LoginRun | None = None):
         if out:
             out.close()
     LOGIN["process"] = process
+    for p in profiles:
+        signin_store.set_task(p, "running", started=inv.now_iso(), finished=None, message="")
     write_login({"state": "running", "pid": process.pid, "started": inv.now_iso(), "t0": time.time(), "command": command,
                  "builtin": True, "profiles": {p: {"status": "logging in"} for p in profiles}})
     return {"ok": True, "pid": process.pid, "command": command, "profiles": profiles}
+
+
+# ---------------------------------------------------------------------------- one account at a time (the right side bar)
+# Each account signs in as its own process, so they run in parallel and one failing or waiting for the browser never
+# holds up the others. Their state is _owl/logins/<profile>.json (+ .log, -result.json).
+SINGLE = {}    # profile -> the running process
+SIGNED_TTL = 45
+
+
+def single_files(profile):
+    d = inv.folder() / "_owl" / "logins"
+    return d / f"{profile}.json", d / f"{profile}.log", d / f"{profile}-result.json"
+
+
+def single_state(profile):
+    """The sign-in task of one account, from the sign-in table: running, done or failed, with when and why."""
+    status_file, log_file, result_file = single_files(profile)
+    row = signin_store.get(profile)
+    status = {"state": row.get("task_state"), "started": row.get("task_started"), "finished": row.get("task_finished"),
+              "message": row.get("task_message") or ""}
+    process = SINGLE.get(profile)
+    if process is not None:
+        code = process.poll()
+        if code is None:
+            return {**status, "state": "running"}
+        SINGLE.pop(profile, None)
+        done = (inv.read_json(result_file, {}) or {}).get(profile) or {}
+        good = code == 0 and bool(done.get("ok", True))
+        try:
+            lines = [l.strip() for l in log_file.read_text(errors="replace").splitlines() if l.strip() and not set(l.strip()) <= {"="}]
+        except OSError:
+            lines = []
+        message = "" if good else (done.get("error") or (lines[-1][:300] if lines else f"The login ended with exit code {code}"))
+        signin_store.set_task(profile, "done" if good else "failed", finished=inv.now_iso(), message=message)
+        signed_in(profile)  # the session itself decides what the table says
+        return {**status, "state": "done" if good else "failed", "finished": inv.now_iso(), "message": message}
+    if status["state"] == "running":  # OWL restarted while it ran
+        signin_store.set_task(profile, "ended", finished=inv.now_iso(), message="OWL was restarted while it ran; its result is not known.")
+        status.update(state="ended", message="OWL was restarted while it ran; its result is not known.")
+    return status
+
+
+def write_json_file(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@router.get("/login/accounts")
+def login_accounts(check: bool = False):
+    """Every saved account with its name, number and whether it is signed in, read from the sign-in table.
+    check=true first asks AWS (all at once) about the accounts not checked in the last 45 seconds."""
+    settings, remembered = inv.saved()
+    state = ui()
+    now = time.time()
+    tasks = {p: single_state(p) for p in remembered}
+    bulk = (refresh_bulk(login_status()).get("profiles") or {})
+    rows = signin_store.all_rows()
+    stale = [p for p in remembered if check and tasks[p].get("state") != "running"
+             and (rows.get(p, {}).get("checked_at") is None or now - rows[p]["checked_at"] > SIGNED_TTL)]
+    if stale:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(16, len(stale))) as pool:
+            list(pool.map(signed_in, stale))
+        rows = signin_store.all_rows()
+    sync = inv.sync_status()
+    live = sync["status"] if sync["running"] else {}
+    current = {(c.get("profile") if isinstance(c, dict) else c): (c if isinstance(c, dict) else {}) for c in live.get("current") or []}
+    started = live.get("started") or ""
+    out = []
+    for p, e in sorted(remembered.items()):
+        meta = state["accounts"].get(p) or {}
+        known = rows.get(p) or {}
+        syncing = None
+        if sync["running"]:
+            if p in current:
+                syncing = {"state": "syncing", "done": current[p].get("done"), "total": current[p].get("total"), "seconds": current[p].get("seconds")}
+            else:
+                last = (inv.read_json(inv.folder() / str(e.get("account_id") or "-") / "_account.json", {}) or {}).get("last_sync") or ""
+                syncing = {"state": "done" if last and last >= started else "waiting"}
+        t = tasks[p]
+        if bulk.get(p, {}).get("status") == "logging in" and t.get("state") != "running":
+            t = {**t, "state": "running"}  # it is part of a Log in to all that is still going
+        out.append({"profile": p, "name": meta.get("name") or e.get("alias") or p, "account_id": e.get("account_id") or "",
+                    "env": meta.get("env") or "", "signed_in": None if known.get("signed_in") is None else bool(known["signed_in"]),
+                    "error": known.get("error") or "", "checked": known.get("checked_at"), "sync": syncing,
+                    "task": {k: t.get(k) for k in ("state", "started", "finished", "message")}})
+    return {"accounts": out}
+
+
+@router.post("/login/accounts/{profile}")
+def start_single(profile: str):
+    """Sign in to one account, in its own process, independent of any other sign-in."""
+    _, remembered = inv.saved()
+    if profile not in remembered or not PROFILE.fullmatch(profile):
+        raise HTTPException(404, f"Not a saved profile: {profile}.")
+    if single_state(profile).get("state") == "running":
+        raise HTTPException(409, f"{profile} is already signing in.")
+    status_file, log_file, result_file = single_files(profile)
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    result_file.unlink(missing_ok=True)
+    command = builtin_command([profile], result_file)
+    options = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "shell": True, "env": {**os.environ, "PYTHONUNBUFFERED": "1"}}
+    if os.name == "nt":
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+    else:
+        options["start_new_session"] = True
+    with open(log_file, "w", encoding="utf-8") as out:
+        try:
+            SINGLE[profile] = subprocess.Popen(command, cwd=str(Path.home()), stdout=out, **options)
+        except OSError as e:
+            raise HTTPException(500, f"Could not run {command}: {e}")
+    signin_store.set_task(profile, "running", started=inv.now_iso(), finished=None, message="")
+    return {"ok": True}
 
 
 @router.post("/login/stop")

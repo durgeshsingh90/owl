@@ -621,6 +621,8 @@ def start_sync(body: Start):
     global PROCESS
     if sync_status()["running"]:
         raise HTTPException(409, "A sync is already running.")
+    from app.api import aws_inventory_home
+    aws_inventory_home.add_siblings()  # the other environments of the saved accounts, found in ~/.aws/config
     _, remembered = saved()
     unknown = [p for p in body.profiles if p not in remembered]
     if unknown:

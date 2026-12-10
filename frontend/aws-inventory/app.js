@@ -154,8 +154,11 @@
     };
     const timeLeft = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return h ? `${h}h ${m}m` : `${m}m`; };
     const loginCell = a => {
-      if (a.login && a.login.status === "logging in") return `<span class="state run"><i></i>Logging in…</span>`;
+      if (a.login && a.login.status === "logging in" && a.signed_in !== true) return `<span class="state run"><i></i>Logging in…</span>`;
       const ses = a.session || {};
+      // The sign-in table (a live check) is the truth for everyone: this column, the side bar and the sync steps.
+      if (a.signed_in === true) return `<span class="state ok" title="Checked ${esc(when(a.signin_checked * 1000))}"><i></i>Signed in</span>`;
+      if (a.signed_in === false && !(a.login && a.login.status === "failed")) return `<span class="state warn" title="Checked ${esc(when(a.signin_checked * 1000))}"><i></i>Not signed in</span>`;
       // The last login of this profile failed: say so and why, even if the shared SSO session is still alive.
       if (a.login && a.login.status === "failed" && a.login.message) return `<span class="state bad"><i></i>Login failed</span><br><small class="muted">${a.login.at ? `[${esc(when(a.login.at))}] ` : ""}${esc(a.login.message)}</small>`;
       if (ses.state === "expired") return `<span class="state warn" title="The sign-in ended ${esc(when(ses.expires_at))}"><i></i>Expired</span>`;
@@ -298,6 +301,11 @@
         do {
           await new Promise(res => setTimeout(res, 2000));
           status = await get("/login");
+          // each account's own state, from the sign-in table: the ones that got in are done, not waiting for the rest
+          todo.forEach(p => {
+            const v = (status.profiles || {})[p] || {};
+            rows[p] = v.status === "ok" ? "Logged in" : v.status === "failed" ? `Could not log in · ${v.message || ""}` : "Logging in… approve it in your browser";
+          });
           steps(rows, `Logging in ${plural(todo.length, "account")}`, (status.log || []).slice(-1)[0] || "");
         } while (status.running);
         message = status.message || "";
@@ -313,7 +321,10 @@
     const startSync = async (profiles, button) => {
       busy(button, "Starting…");
       try {
-        const names = profiles.length ? profiles : enabled.map(a => a.profile);
+        // The other environments of the saved accounts (mc-networking-nonp next to mc-networking-prod) are added from ~/.aws/config first.
+        let names = profiles.length ? profiles : enabled.map(a => a.profile);
+        const found = await send("/accounts/discover", "POST", {});
+        if (found.added.length && !profiles.length) names = (await get("/home")).accounts.filter(a => a.enabled).map(a => a.profile);
         const out = await signIn(names, t => { button.textContent = t; });
         if (!out.ok.length) throw new Error(`Could not sign in${out.message ? ": " + out.message : ""}.`);
         button.textContent = "Syncing…";
@@ -1945,6 +1956,51 @@
     view.focus({preventScroll: true});
     if (!params.get("ip")) window.scrollTo(0, 0);
   }
+
+  // ------------------------------------------------------------------ right side bar: every account and its sign-in
+  // Each Sign in button starts that account's own login process, so several run at the same time.
+  const signins = document.getElementById("signins");
+  let signinRows = [], signinTimer = null, signinChecked = 0;
+
+  function signinHtml() {
+    const rows = signinRows, ok = rows.filter(a => a.signed_in === true).length, running = rows.filter(a => a.task && a.task.state === "running").length;
+    return `<div class="si-head"><h2>Accounts</h2><button class="button small" type="button" id="si-refresh">Check all</button></div>
+      <p class="si-sum">${rows.length ? `${ok} of ${rows.length} signed in${running ? ` · ${running} signing in` : ""}` : "No accounts yet."}</p>
+      ${rows.map(a => {
+        const t = a.task || {}, busy = t.state === "running";
+        const state = busy ? ["run", "Signing in…"] : a.signed_in === true ? ["ok", "Signed in"] : a.signed_in === false ? ["bad", "Not signed in"] : ["", "Checking…"];
+        const err = !busy && (t.state === "failed" || t.state === "ended") && t.message ? `[${when(t.finished)}] ${t.message}` : (!busy && a.signed_in === false && a.error ? `[${when(a.checked * 1000)}] ${a.error}` : "");
+        return `<div class="si-row"><div class="si-main"><span class="si-name" title="${esc(a.profile)}">${esc(a.name)}</span>
+          <span class="si-num mono">${esc(a.account_id || "number not known yet")}</span>
+          <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
+          <button class="button small${a.signed_in === true ? "" : " primary"}" type="button" data-signin="${esc(a.profile)}"${busy ? " disabled" : ""}>${busy ? "…" : a.signed_in === true ? "Again" : "Sign in"}</button></div>`;
+      }).join("")}`;
+  }
+
+  async function signinLoad(check) {
+    try {
+      signinRows = (await get(`/login/accounts${check ? "?check=true" : ""}`)).accounts;
+      if (check) signinChecked = Date.now();
+    } catch (e) { return; }
+    signins.innerHTML = signinHtml();
+    const top = $("#topbar"), inN = signinRows.filter(a => a.signed_in === true).length, outN = signinRows.filter(a => a.signed_in === false).length;
+    const goingN = signinRows.filter(a => a.task && a.task.state === "running").length;
+    top.hidden = !signinRows.length;
+    top.innerHTML = `<span class="tb tb-ok"><i></i>${inN} signed in</span><span class="tb-sep">·</span><span class="tb tb-bad"><i></i>${outN} not signed in</span>${goingN ? `<span class="tb-sep">·</span><span class="tb tb-run"><i></i>${goingN} signing in</span>` : ""}`;
+    $("#si-refresh").addEventListener("click", () => { signinChecked = 0; signinLoad(true); });
+    signins.querySelectorAll("[data-signin]").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await send(`/login/accounts/${encodeURIComponent(b.dataset.signin)}`, "POST", {}); } catch (e) { alert(e.message); }
+      signinLoad(false);
+    }));
+    clearTimeout(signinTimer);
+    const busy = signinRows.some(a => (a.task && a.task.state === "running") || (a.sync && a.sync.state === "syncing"));
+    const unknown = signinRows.some(a => a.signed_in === null && !(a.task && a.task.state === "running"));
+    // while something signs in: look every 3 s; when one ends it is checked at once; otherwise a check every minute
+    signinTimer = setTimeout(() => signinLoad(!busy && (unknown || Date.now() - signinChecked > 60000)), busy ? 3000 : unknown ? 500 : 20000);
+  }
+
+  signinLoad(false).then(() => signinLoad(true));
 
   window.addEventListener("hashchange", () => { route(); railStatus(); });
   route();

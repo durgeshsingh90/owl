@@ -356,3 +356,29 @@ table.found tr.match td:first-child{font-weight:700}
 details.manual{margin-top:8px}
 details.manual summary{cursor:pointer;color:var(--muted)}
 details.manual form{margin-top:12px}
+
+/* Right side bar: every account, signed in or not, with its own Sign in button */
+.signins{flex:0 0 300px;max-width:300px;border-left:1px solid var(--line,#e5e5e5);padding:18px 14px;overflow-y:auto;max-height:100vh;position:sticky;top:0;align-self:flex-start;box-sizing:border-box}
+.signins h2{margin:0;font-size:15px}
+.signins .si-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.signins .si-sum{margin:0 0 10px;font-size:12.5px;color:var(--muted,#6b7280)}
+.signins .si-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line,#e5e5e5)}
+.signins .si-main{flex:1;min-width:0}
+.signins .si-name{display:block;font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.signins .si-num{font-size:12px;color:var(--muted,#6b7280)}
+.signins .si-state{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:2px}
+.signins .si-state i{width:8px;height:8px;border-radius:50%;background:#9ca3af;display:inline-block}
+.signins .si-state.ok i{background:#16a34a}.signins .si-state.bad i{background:#dc2626}.signins .si-state.run i{background:#0a84ff}
+.signins .si-err{display:block;font-size:11.5px;color:#dc2626;margin-top:2px;word-break:break-word}
+.signins button{white-space:nowrap}
+@media (max-width:1100px){.signins{flex:1 1 100%;max-width:none;position:static;max-height:none;border-left:0;border-top:1px solid var(--line,#e5e5e5)}}
+
+/* Top bar: how many accounts are signed in */
+.topbar{position:fixed;top:10px;right:322px;z-index:20;display:flex;gap:6px;align-items:center;background:var(--surface,#fff);border:1px solid var(--line,#e5e5e5);border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:600;box-shadow:0 1px 4px #0001}
+.topbar .tb{display:inline-flex;align-items:center;gap:5px}
+.topbar i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.topbar .tb-ok i{background:#16a34a}.topbar .tb-bad i{background:#dc2626}.topbar .tb-run i{background:#0a84ff}
+.topbar .tb-sep{color:var(--muted,#9ca3af)}
+@media (max-width:1100px){.topbar{right:12px}}
+.signins .si-sync{display:block;font-size:11.5px;margin-top:2px;color:var(--muted,#6b7280)}
+.signins .si-sync.syncing{color:#0a84ff;font-weight:600}.signins .si-sync.done{color:#16a34a}

@@ -237,7 +237,8 @@ class HomeScreensTest(unittest.TestCase):
         inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}}})
         env = {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                "AWS_ACCESS_KEY_ID": "OLD", "AWS_CA_BUNDLE": "/old/bundle.pem"}
-        with patch.dict(os.environ, env), TestClient(app) as client:
+        # the status polls would also check the sessions (their own sts calls); this test follows the login script's calls only
+        with patch.dict(os.environ, env), patch("app.api.aws_inventory_home.refresh_bulk", lambda status: status), TestClient(app) as client:
             self.assertTrue(client.get(f"{API}/login").json()["settings"]["builtin"])
             self.assertTrue(client.get(f"{API}/home").json()["login"]["configured"])
             self.assertEqual(client.post(f"{API}/login", json={"profiles": ["nope"]}).status_code, 404)
@@ -274,6 +275,47 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(r.json()["profiles"], {"a-dev": True, "b-prod": False})
             self.assertIn("b-prod", r.json()["errors"])
             self.assertEqual(client.post(f"{API}/login/check", json={"profiles": ["nope"]}).status_code, 404)
+
+    def test_each_account_signs_in_on_its_own(self):
+        from app.api import aws_inventory_home as home_api
+        home_api.SINGLE.clear()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        marker = self.root / "signed-in"
+        fake = bin_dir / "aws"
+        fake.write_text(f'#!/bin/sh\ncase "$*" in\n *"sso login"*b-prod*) touch {marker}; exit 0;;\n *"sts get-caller-identity"*b-prod*) [ -f {marker} ] && exit 0; echo "token expired" >&2; exit 255;;\nesac\nexit 0\n')
+        fake.chmod(0o755)
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {"account_id": "111"}, "b-prod": {"account_id": "222"}}})
+        config = self.root / "cfg"
+        config.write_text("[profile a-dev]\nsso_account_id = 111\n[profile b-prod]\nsso_account_id = 222\n")
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+            rows = {a["profile"]: a for a in client.get(f"{API}/login/accounts?check=true").json()["accounts"]}
+            self.assertTrue(rows["a-dev"]["signed_in"])
+            self.assertFalse(rows["b-prod"]["signed_in"])
+            self.assertEqual(rows["b-prod"]["account_id"], "222")
+            self.assertIn("token expired", rows["b-prod"]["error"])
+            self.assertEqual(client.post(f"{API}/login/accounts/nope").status_code, 404)
+            self.assertEqual(client.post(f"{API}/login/accounts/b-prod").status_code, 200)
+            for _ in range(100):
+                state = {a["profile"]: a for a in client.get(f"{API}/login/accounts").json()["accounts"]}["b-prod"]["task"]["state"]
+                if state != "running":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(state, "done")
+            rows = {a["profile"]: a for a in client.get(f"{API}/login/accounts?check=true").json()["accounts"]}
+            self.assertTrue(rows["b-prod"]["signed_in"])
+
+    def test_other_environments_of_a_saved_account_are_added(self):
+        config = self.root / "cfg"
+        config.write_text("[profile mc-net-prod]\nsso_account_id = 111111111111\n[profile mc-net-nonp]\nsso_account_id = 222222222222\n"
+                          "[profile other-prod]\nsso_account_id = 333333333333\n")
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"mc-net-prod": {"account_id": "111111111111"}}})
+        added = []
+        fake = lambda name, *args, **kw: added.append(args) or None
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config)}), patch("app.api.aws_inventory.script", fake), TestClient(app) as client:
+            r = client.post(f"{API}/accounts/discover").json()
+        self.assertEqual(r["added"], ["mc-net-nonp"])  # not other-prod: a different name
+        self.assertEqual(added, [("add", "mc-net-nonp", "--no-check")])
 
     def test_built_in_login_finds_a_profile_by_number_or_name(self):
         config = self.root / "cfg"
