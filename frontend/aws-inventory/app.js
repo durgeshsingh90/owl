@@ -1077,7 +1077,7 @@
     if (!data.started_here) {
       return data.running ? `<p class="muted">Started in a terminal (process ${esc(data.status.pid)}); its output is there. Stop works here too.</p>` : "";
     }
-    return `<section class="card"><h2>Output</h2><pre class="json log" id="sync-log">${esc(data.log.join("\n")) || "Starting…"}</pre></section>`;
+    return `<section class="card"><h2>Output</h2><pre class="json log" id="sync-log" style="max-height:70vh;overflow:auto">${esc(data.log.join("\n")) || "Starting…"}</pre></section>`;
   }
 
   function idle(data, params) {
@@ -1095,6 +1095,7 @@
         <p class="muted" style="margin:0;font-size:13px">${s.finished ? `Ended ${esc(when(s.finished))}` : ""}${(s.not_ready || []).length ? ` · could not sign in: ${esc(s.not_ready.join(", "))}` : ""}${s.phase === "stopped" ? " · the database is caught up on the next sync" : ""}</p>
         ${s.run && s.phase !== "failed" ? `<div class="actions"><a class="button" href="#/changes/run?run=${encodeURIComponent(s.run)}">See its changes</a><a class="button" href="#/">Accounts</a></div>` : ""}
       </section>` : ""}
+      ${data.log && data.log.length ? `<section class="card"><div class="card-head"><h2>Console output of the last sync</h2></div><pre class="json log" style="max-height:60vh;overflow:auto">${esc(data.log.join("\n"))}</pre></section>` : ""}
       ${!data.accounts.length ? `<div class="empty"><strong>No saved accounts yet.</strong><span>Add them once in a terminal; it asks for the account numbers and regions:</span><code>python scripts/aws_inventory.py</code></div>` : `
       <form class="card" id="sync-form">
         <h2>Start a sync</h2>

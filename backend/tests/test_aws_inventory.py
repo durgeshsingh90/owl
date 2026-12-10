@@ -350,7 +350,7 @@ class AwsInventoryTests(unittest.TestCase):
 
 
 class SyncOutputTests(unittest.TestCase):
-    def test_bars_are_left_out_of_the_output(self):
+    def test_the_output_is_the_whole_console_log(self):
         from app.api.aws_inventory import tail
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "app-sync.log"
@@ -359,7 +359,12 @@ class SyncOutputTests(unittest.TestCase):
                            "Save  [--------]  1/~40    2%  elapsed 00:00:03  total ETA estimating\n"
                            "\x1b[2KDone in 00:00:09: 2/2 accounts.\n"
                            "DB    [########]  45/45  100%  accounts 2/2  elapsed 00:00:00  ETA 00:00:00\n")
-            self.assertEqual(tail(log), ["Syncing 2 account(s): 10 list commands.", "Done in 00:00:09: 2/2 accounts."])
+            out = tail(log)
+            self.assertEqual(len(out), 5)
+            self.assertEqual(out[0], "Syncing 2 account(s): 10 list commands.")
+            self.assertTrue(out[1].startswith("List  ["))
+            self.assertEqual(out[3], "Done in 00:00:09: 2/2 accounts.")  # escape codes stripped
+            self.assertEqual(tail(log, lines=2), out[-2:])
 
 
 class SuffixAliasTests(unittest.TestCase):

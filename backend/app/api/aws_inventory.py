@@ -513,18 +513,21 @@ def sync_status():
 BAR_LINE = re.compile(r"^(?:List|Save|DB)\s+\[[#-]*\]")
 
 
-def tail(path, lines=60):
+def tail(path, lines=5000):
+    """The console output of the sync, as it was printed: every line, bars included (carriage returns collapsed to
+    the last state of each line). Bounded to the last `lines` lines of the last 2 MB so the page stays fast."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 64 * 1024))
+            f.seek(max(0, f.tell() - 2 * 1024 * 1024))
             text = f.read().decode("utf-8", "replace")
     except FileNotFoundError:
         return []
-    lines_ = (re.sub(r"\x1b\[[0-9;]*[A-Za-z]|\r", "", line) for line in text.splitlines())
-    # The List and Save bars are printed again every status_seconds when not in a terminal; the
-    # page draws them live above, so the output keeps the messages only.
-    return [line for line in lines_ if not BAR_LINE.match(line)][-lines:]
+    out = []
+    for line in text.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        out.append(line.split("\r")[-1] if "\r" in line else line)
+    return out[-lines:]
 
 
 @router.get("/sync")
@@ -534,7 +537,7 @@ def sync():
     state = sync_status()
     started_here = state["status"].get("pid") is not None and state["status"].get("pid") == app_pid()
     return {"ready": True, **state, "started_here": bool(started_here),
-            "log": tail(log_path()) if started_here else [],
+            "log": tail(log_path()) if started_here or (not state["running"] and log_path().exists()) else [],
             "accounts": [{"profile": p, "account_id": a.get("account_id"), "enabled": a.get("enabled", True),
                           "average_seconds": average_of(a), "retry": bool(a.get("retry_permissions"))}
                          for p, a in sorted(remembered.items())],
