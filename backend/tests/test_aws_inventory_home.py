@@ -250,7 +250,7 @@ class HomeScreensTest(unittest.TestCase):
                 time.sleep(0.1)
             else:
                 self.fail("the login did not end")
-        calls = record.read_text().splitlines()
+        calls = [c for c in record.read_text().splitlines() if not c.startswith("--version")]  # the diagnostics line
         # a-dev answers the check, so it is not logged in again; b-prod fails the check, its sso login fails too
         self.assertEqual(calls[0], "sts get-caller-identity --profile a-dev --no-verify-ssl | key=none ca=none")
         self.assertEqual(calls[1], "sts get-caller-identity --profile b-prod --no-verify-ssl | key=none ca=none")

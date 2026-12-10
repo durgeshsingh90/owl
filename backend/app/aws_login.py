@@ -44,6 +44,7 @@ def find_profile(account_id):
     return None
 
 
+DIAG = [""]
 LAST = {"said": ""}  # the last thing a failed command said: the reason shown in OWL
 
 
@@ -61,6 +62,22 @@ def run(cmd):
     return result.returncode == 0
 
 
+CA_VARS = ("AWS_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "AWS_CONFIG_FILE")
+
+
+def diagnostics():
+    """Which aws this process runs and which certificate or proxy settings it has: the usual difference between a login
+    that works in a terminal and one that fails here."""
+    import shutil
+    where = shutil.which("aws") or "not found on PATH"
+    try:
+        version = subprocess.run("aws --version", shell=True, capture_output=True, timeout=30).stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        version = "unknown"
+    names = [v for v in CA_VARS if os.environ.get(v)]
+    return f"aws: {where} ({version[:80]}); set here: {', '.join(names) or 'none of ' + ', '.join(CA_VARS[:4])}"
+
+
 def process_account(account_id):
     print("\n")
     print("#" * 120)
@@ -74,6 +91,7 @@ def process_account(account_id):
         return False, ""
 
     print(f"Profile : {profile}")
+    print(DIAG[0], flush=True)
 
     # Prevent old credentials or CA bundle from interfering
     os.environ.pop("AWS_ACCESS_KEY_ID", None)
@@ -105,6 +123,7 @@ def main(argv):
     if not accounts:
         print("Give account numbers or profile names.")
         return 1
+    DIAG[0] = diagnostics()
     print(f"Logging in to {len(accounts)} account{'s' if len(accounts) != 1 else ''}:")
     for acc in accounts:
         print(acc)
@@ -116,7 +135,8 @@ def main(argv):
             print(ex)
             ok, profile = False, ""
             LAST["said"] = str(ex)[:300]
-        results[account_id] = {"profile": profile, "ok": ok, **({} if ok else {"error": LAST["said"]})}
+        why = LAST["said"] + (f"  [{DIAG[0]}]" if "SSL" in LAST["said"] or "certificate" in LAST["said"].lower() else "")
+        results[account_id] = {"profile": profile, "ok": ok, **({} if ok else {"error": why[:600]})}
         if result_file:  # written as it goes, so OWL can show who is done while the rest still run
             Path(result_file).write_text(json.dumps(results), encoding="utf-8")
     failed = [a for a, r in results.items() if not r["ok"]]
