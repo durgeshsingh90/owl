@@ -40,7 +40,16 @@ def batch_files(value: Batch):
 
 @router.get("/services")
 def list_services():
-    return {"services": store.services()}
+    """Every service; an AWS service linked by profile also lists all the profiles it has now (its environments in the
+    AWS config), so the sidebar says what the service page shows."""
+    services = store.services()
+    for s in services:
+        if s.get("platform") == "aws" and any(p.get("profile") for p in s.get("places") or []):
+            try:
+                s["profiles"] = [{"profile": m["profile"], "env": m.get("env_word", "")} for m in service_family(s)["members"]]
+            except Exception:  # noqa: BLE001 - the sidebar still lists the saved places
+                s["profiles"] = []
+    return {"services": services}
 
 
 @router.get("/search")

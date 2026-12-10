@@ -551,7 +551,8 @@
   const nameParts = name => { const m = name.match(/^(.*?)\s*\(([^)]+)\)\s*$/); return m ? [m[1], m[2]] : [name, ""]; };
   const railItem = (s, extra = "") => {
     const [title, code] = nameParts(s.name);
-    const zones = !s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).some(p => p.profile) ? s.places.map(p => p.env).filter(Boolean) : (s.places || []).flatMap(p => [p.account, p.region]).filter(Boolean))] : s.location.split(" › ")[1].split(" / ");
+    const linkedProfiles = s.platform === "aws" && (s.profiles || []).length > 1 ? [`${s.profiles.length} profiles`] : [];
+    const zones = linkedProfiles.concat(!s.location ? [] : s.platform === "aws" ? [...new Set((s.places || []).some(p => p.profile) ? ((s.profiles || []).length ? s.profiles : s.places).map(p => p.env).filter(Boolean) : (s.places || []).flatMap(p => [p.account, p.region]).filter(Boolean))] : s.location.split(" › ")[1].split(" / "));
     return `<a href="#/service/${encodeURIComponent(s.slug)}" data-slug="${esc(s.slug)}" title="${esc(s.name)}${s.location ? " · " + esc(s.location) : ""}">
       <span class="svc-name">${esc(title)}</span>
       <span class="svc-meta"><span class="svc-code">${esc(code || s.slug)}</span>${zones.map(z => `<span class="svc-zone">${esc(z)}</span>`).join("")}</span>${extra}</a>`;

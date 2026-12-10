@@ -136,6 +136,9 @@ class AwsConfigTest(unittest.TestCase):
                          [("mc-secureaccess-dev", DEV, "dev"), ("mc-secureaccess-prod", PROD, "prod"),
                           ("mc-secureaccess-work", WORK, "work")])
         self.assertIn(f"mc-secureaccess-prod ({PROD})", s["location"])
+        # The sidebar's list says the same: every profile the service page shows.
+        listed = next(x for x in self.client.get(f"{api}/services").json()["services"] if x["slug"] == slug)
+        self.assertEqual([x["profile"] for x in listed["profiles"]], ["mc-secureaccess-dev", "mc-secureaccess-prod", "mc-secureaccess-work"])
         # Found by the number, by the name, or by the environment word.
         for q in (WORK, "mc-secureaccess-prod", "secureaccess"):
             self.assertEqual([x["slug"] for x in self.client.get(f"{api}/search", params={"q": q}).json()["results"]], [slug], q)
