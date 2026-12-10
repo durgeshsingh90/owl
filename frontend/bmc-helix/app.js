@@ -881,7 +881,7 @@
     }
 
     const linkSelect = $("#link-project");
-    if (linkSelect) linkSelect.addEventListener("change", () => { location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
+    if (linkSelect) linkSelect.addEventListener("change", () => { window.keepScroll = window.scrollY; location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
     view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {
       event.preventDefault();
       const fd = new FormData(form);
@@ -1069,7 +1069,12 @@
     } catch (error) { failed(error); }
   }
 
-  window.addEventListener("hashchange", () => { route(); view.focus({preventScroll: true}); window.scrollTo(0, 0); });
+  // A change made inside a page (the project picked on Patterns & rules) re-renders it where it was, not at the top.
+  window.addEventListener("hashchange", () => {
+    const keep = window.keepScroll; window.keepScroll = null;
+    const done = route(); view.focus({preventScroll: true});
+    if (keep == null) window.scrollTo(0, 0); else done.then(() => window.scrollTo(0, keep));
+  });
   route();
   railStatus();
 })();
