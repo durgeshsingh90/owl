@@ -120,7 +120,7 @@ def env_checks(project, env, settings, changes, use_case, extras=None):
                              ", ".join(hit) if hit else "Tick it under Scope › On-prem zones"))
         values = inventory.onprem_service_values(slug, env)
         if values is None:
-            out.append(check("E-SVC", f"Shared service {slug} in Shared Services", False, "Not found; upload its JSON"))
+            out.append(check("E-SVC", f"Shared service {slug} in On-prem services or AWS Inventory", False, "Not found; upload its JSON, or mark its AWS accounts as shared"))
         else:
             out.append(check("E-SVC", f"Shared service {slug} has {catalog.ENV_LABELS[env]} details", bool(values),
                              f"{len(values)} values" if values else f"No {catalog.ENV_LABELS[env]} section in its latest JSON", "warn"))

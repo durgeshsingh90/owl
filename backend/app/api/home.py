@@ -22,7 +22,7 @@ APPS = {
     "json": "JSON Visualizer",
     "inventory": "AWS Inventory",
     "bmchelix": "BMC Helix",
-    "onprem": "Shared Services",
+    "onprem": "On-prem services",
 }
 # Tables in the main database, by app (full-text indexes keep their shadow tables
 # under the same prefix).

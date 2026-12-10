@@ -140,7 +140,7 @@ def save_onprem(kind, filename, records):
 
 
 def onprem_services():
-    """Services in Shared Services (the source of truth for on-prem service details)."""
+    """Services in On-prem services and AWS Inventory (the source of truth for on-prem service details)."""
     from app.onprem import store as onprem
 
     try:
@@ -150,7 +150,7 @@ def onprem_services():
 
 
 def onprem_service_values(slug, env):
-    """One service's values for one environment, read now from Shared Services; None if the service is unknown."""
+    """One service's values for one environment, read now from the service store; None if the service is unknown."""
     from app.onprem import store as onprem
 
     try:

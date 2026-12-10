@@ -143,7 +143,7 @@
     const timeNote = t.seconds_recent_runs != null ? "Average of the last full runs" : t.accounts_timed ? `Sum of ${plural(t.accounts_timed, "account")}' averages` : "Not timed yet: sync once";
     const login = data.login, sync = data.sync;
     const loginRunning = login.running;
-    const shown = rows.filter(a => homeFilter === "all" || (homeFilter === "prod") === a.prod);
+    const shown = rows.filter(a => homeFilter === "all" || (homeFilter === "shared" ? a.is_shared : (homeFilter === "prod") === a.prod));
     const status = a => {
       if (a.syncing) return `<span class="state run"><i></i>Syncing${a.syncing.total ? ` · ${Math.floor(Math.min(1, a.syncing.done / a.syncing.total) * 100)}%` : ""}</span>`;
       if (!a.enabled) return `<span class="state off"><i></i>Left out</span>`;
@@ -196,7 +196,7 @@
       </section>
       <section class="card flush">
         <div class="card-head pad"><h2>All accounts</h2>
-          <div class="segmented" role="group" aria-label="Show">${[["all", `All ${number(rows.length)}`], ["prod", `Prod ${number(t.prod)}`], ["nonprod", `Non-prod ${number(t.nonprod)}`]].map(([k, l]) =>
+          <div class="segmented" role="group" aria-label="Show">${[["all", `All ${number(rows.length)}`], ["prod", `Prod ${number(t.prod)}`], ["nonprod", `Non-prod ${number(t.nonprod)}`], ["shared", `Shared ${number(rows.filter(a => a.is_shared).length)}`]].map(([k, l]) =>
             `<button type="button" data-filter="${k}" aria-pressed="${homeFilter === k}">${l}</button>`).join("")}</div></div>
         ${rows.length ? `<div class="table-box"><table class="accounts">
           <thead><tr><th>Account</th><th>Environment</th><th>Login</th><th>Last sync</th><th>Status</th><th class="right">Commands</th><th class="right">Avg sync time</th><th>New changes</th><th><span class="sr">Sync</span></th></tr></thead>
@@ -1841,6 +1841,40 @@
 
   // ------------------------------------------------------------------ routing
 
+  // Shared services: the AWS accounts marked as shared, a family of them (mc-spm-edge-site-nonp and -prod) being one service.
+  // BMC Helix projects pick these as their shared services.
+  async function sharedPage() {
+    const data = await get("/home");
+    const rows = data.accounts;
+    const families = new Map();
+    rows.filter(a => a.is_shared).forEach(a => families.set(a.family, [...(families.get(a.family) || []), a]));
+    const others = rows.filter(a => !a.is_shared).sort((a, b) => a.profile.localeCompare(b.profile));
+    const envRank = a => ["dev", "stage", "mtf", "prod"].indexOf(a.env);
+    view.innerHTML = `<header class="head"><div><h1>Shared services</h1>
+        <p>AWS accounts that other accounts use: Secure Access (SAS), SPM Edge, Transit Gateway, DNS. Mark an account as shared and it is listed here; accounts with the same name apart from <span class="mono">-nonp</span> / <span class="mono">-prod</span> form one service. BMC Helix projects pick these.</p></div>
+        <span id="shared-msg" class="muted" role="status"></span></header>
+      ${families.size ? [...families.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([family, list]) => `<section class="card flush">
+        <div class="card-head pad"><h2>${esc(family)}</h2><span class="muted">${plural(list.length, "account")}</span></div>
+        <div class="table-box"><table class="accounts"><thead><tr><th>Account</th><th>Environment</th><th>Number</th><th>Last sync</th><th>Status</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
+        ${list.sort((a, b) => envRank(a) - envRank(b) || a.profile.localeCompare(b.profile)).map(a => `<tr>
+          <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong></a>${a.name || a.alias ? `<br><span class="mono muted">${esc(a.profile)}</span>` : ""}</td>
+          <td><span class="env-pill">${esc(a.env || "—")}</span></td><td class="mono">${esc(a.account_id || "not known yet")}</td>
+          <td class="nowrap"><span class="num">${esc(when(a.last_sync))}</span></td><td>${esc(a.status || "")}</td>
+          <td class="right"><button class="button small" type="button" data-unshare="${esc(a.profile)}">Not shared</button></td></tr>`).join("")}</tbody></table></div></section>`).join("")
+        : `<div class="empty"><strong>No shared accounts yet.</strong><span>Mark an account below.</span></div>`}
+      <section class="card"><h2>Mark an account as shared</h2>
+        ${others.length ? `<form id="share-form" class="form-row" style="align-items:flex-end"><label class="field" style="flex:1">Account<select name="profile">${others.map(a => `<option value="${esc(a.profile)}">${esc(a.name || a.alias || a.profile)}${a.account_id ? ` · ${esc(a.account_id)}` : ""}</option>`).join("")}</select></label>
+          <button class="button primary" type="submit">Mark as shared</button></form>` : `<p class="muted" style="margin:0">No other accounts to mark. Add accounts in Accounts & sync first.</p>`}</section>`;
+    const msg = $("#shared-msg");
+    const flag = async (profile, shared) => {
+      try { await send(`/accounts/${encodeURIComponent(profile)}/shared`, "PUT", {shared}); await sharedPage(); }
+      catch (e) { msg.className = "error"; msg.textContent = e.message; }
+    };
+    view.querySelectorAll("[data-unshare]").forEach(b => b.addEventListener("click", () => flag(b.dataset.unshare, false)));
+    const form = $("#share-form");
+    if (form) form.addEventListener("submit", event => { event.preventDefault(); flag(form.profile.value, true); });
+  }
+
   async function route() {
     const [path, query] = (location.hash.replace(/^#/, "") || "/").split("?");
     const parts = path.split("/").filter(Boolean);
@@ -1867,6 +1901,7 @@
       else if (page === "subnets") await subnetsPage(params);
       else if (page === "projects" && parts[1]) await projectReport(decodeURIComponent(parts[1]), parts[2]);
       else if (page === "projects") await projectsPage();
+      else if (page === "shared") await sharedPage();
       else if (page === "settings") await settingsPage();
       else await homePage();
     } catch (error) {

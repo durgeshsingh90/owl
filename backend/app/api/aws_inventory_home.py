@@ -192,7 +192,7 @@ def home():
                                                                          and (lg.get("at") or "") > (row.get("last_sync") or ""))
         out.append({**row, **m, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
                     "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
-                    "prod": m["env"] == "prod", "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "", members)})
+                    "prod": m["env"] == "prod", "family": aws_config.split_name(profile)[0], "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "", members)})
     enabled = [r for r in out if r["enabled"]]
     known = [r["average_seconds"] for r in enabled if r.get("average_seconds")]
     runs = []
@@ -343,8 +343,34 @@ def set_shared(name: str, body: SharedFlag):
         m["shared"] = body.shared
     state["accounts"][profile] = m
     save_ui(state)
-    return {"ok": True, "profile": profile, "shared": body.shared,
-            "is_shared": is_shared(state, profile, (entry or {}).get("account_id", ""))}
+    shared = is_shared(state, profile, (entry or {}).get("account_id", ""))
+    service = keep_service(state, profile) if shared else ""
+    return {"ok": True, "profile": profile, "shared": body.shared, "is_shared": shared, "service": service}
+
+
+def keep_service(state, profile):
+    """A family of shared accounts (mc-spm-edge-site-nonp and -prod) is one shared service that BMC Helix projects can
+    pick. Keeps its record in step with the accounts marked shared; returns its slug, "" when that did not work."""
+    try:
+        from app.onprem import store
+        settings, remembered = inv.saved()
+        base = aws_config.split_name(profile)[0]
+        members = []
+        for p, e in sorted(remembered.items()):
+            if aws_config.split_name(p)[0] != base or not is_shared(state, p, e.get("account_id") or ""):
+                continue
+            word = aws_config.split_name(p)[1]
+            regions = regions_of(e, settings)
+            members.append({"profile": p, "account_id": e.get("account_id") or "", "region": regions[0] if regions else "", "env_word": word})
+        family = {m["profile"] for m in members}
+        slug, name = None, base
+        for sv in store.services():
+            if sv.get("platform") == "aws" and any(pl.get("profile") in family for pl in sv.get("places") or []):
+                slug, name = sv["slug"], sv["name"]
+                break
+        return store.link_aws_service(name, members, slug=slug) if members else ""
+    except Exception:  # noqa: BLE001 - marking an account must not fail because the service record could not be kept
+        return ""
 
 
 @router.delete("/accounts/{name}")

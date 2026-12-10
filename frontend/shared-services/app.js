@@ -1,5 +1,5 @@
 "use strict";
-// Shared Services: on-prem services from uploaded JSON; AWS ones by account number or name, with a shared flag per account (first: DCaaS Attestation Service).
+// On-prem services: service details from uploaded JSON (first: DCaaS Attestation Service). AWS shared services are in AWS Inventory.
 // The latest upload of each service is the source of truth; every upload is a version with a saved
 // JSON copy, and a re-upload shows exactly what it adds, removes or changes before it is saved.
 // Routes: #/ services, #/upload, #/service/<slug>[?env=…|tab=history|tab=json][&v=N].
@@ -106,99 +106,34 @@
   }
 
   async function servicesPage() {
-    const [{services}, {uploads}] = await Promise.all([call("/services"), call("/recent?limit=15")]);
-    const inv = await fetch("/api/aws-inventory/home", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null);
-    const accts = (inv && inv.accounts) || [];
-    const order = s => !s.location ? 2 : s.platform === "aws" ? 1 : 0;
+    const [all, {uploads}] = await Promise.all([call("/services"), call("/recent?limit=15")]);
+    const services = all.services.filter(s => s.platform !== "aws");  // AWS shared services live in AWS Inventory now
+    const order = s => s.location ? 0 : 1;
     const locs = [...new Map(services.map(s => [s.location || "No location set", order(s)])).entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
-    view.innerHTML = `<div class="head"><div><h1>Shared Services</h1><p>On-prem shared services (DAS, AKMS, API Gateway, …) come from uploaded JSON. In AWS nothing is uploaded: say which of your AWS accounts are shared, and add a service by its account number or name.</p></div>
-        <div class="actions"><a class="button primary" href="#/add-aws">Add AWS service</a><a class="button" href="#/upload">Upload on-prem JSON &amp; PDFs</a></div></div>
-      ${accts.length ? `<section class="card"><div class="card-head"><div><h2>AWS accounts</h2><p class="muted" style="margin:2px 0 0">Say which accounts are shared-services accounts. Accounts in a Shared Services AWS service are shared unless you change it. Project maps in AWS Inventory use this.</p></div><span id="shared-msg" class="muted" role="status"></span></div>
-        <div class="table-box"><table class="found aws-accts"><thead><tr><th>Account</th><th>Number</th><th>Environment</th><th>Shared account</th></tr></thead><tbody>
-        ${accts.map(a => `<tr><td><strong>${esc(a.name || a.alias || a.profile)}</strong>${a.name || a.alias ? `<br><span class="mono muted">${esc(a.profile)}</span>` : ""}</td>
-          <td class="mono">${esc(a.account_id || "not known yet")}</td><td><span class="env-pill">${esc(a.env || "—")}</span></td>
-          <td><select class="shared-flag" data-profile="${esc(a.profile)}" aria-label="Is ${esc(a.profile)} a shared account">
-            <option value="true"${a.is_shared ? " selected" : ""}>Shared</option>
-            <option value="false"${a.is_shared ? "" : " selected"}>Not shared</option></select></td></tr>`).join("")}</tbody></table></div></section>` : ""}
-      ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "AWS", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
-        ${o === 2 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc.replace(/^AWS › /, ""))}</h3>`}
+    view.innerHTML = `<div class="head"><div><h1>On-prem services</h1><p>On-prem services (DAS, AKMS, API Gateway, …) come from uploaded JSON. AWS shared services are the shared accounts in <a href="../aws-inventory/#/shared">AWS Inventory</a>.</p></div>
+        <div class="actions"><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div></div>
+      ${services.length ? locs.map(([loc, o], i) => `${i === 0 || locs[i - 1][1] !== o ? `<h2 class="platform-title">${["On-prem", "Location not set"][o]} <span class="count">${services.filter(s => order(s) === o).length}</span></h2>` : ""}<section style="display:flex;flex-direction:column;gap:12px">
+        ${o === 1 ? "" : `<h3 style="margin:4px 0 0;font-size:15px;color:var(--muted)">${esc(loc)}</h3>`}
         <div class="grid">${services.filter(s => (s.location || "No location set") === loc).map(s => `<a class="card" href="#/service/${encodeURIComponent(s.slug)}" style="text-decoration:none;color:inherit">
           <div class="card-head"><span class="mono muted">${esc(s.slug)}</span>${chip([`Version ${s.version}`, ""])}</div>
           <h2>${esc(s.name)}</h2>
           <div class="chips">${envSort(s.environments).map(e => `<span class="${envClass(e)} env-mini">${esc(ENV_LABEL[e] || e)}</span>`).join("")}</div>
           <small class="muted">Uploaded ${esc(when(s.uploaded_at))} · ${s.versions} upload${s.versions === 1 ? "" : "s"}${s.documents ? ` · ${s.documents} PDF${s.documents === 1 ? "" : "s"}` : ""}${s.source_file ? " · from " + esc(s.source_file) : ""}</small>
           ${s.location ? "" : `<span class="assign">Assign location ›</span>`}</a>`).join("")}</div></section>`).join("")
-        : `<div class="empty"><strong>No services yet.</strong><span>Add an AWS service by its account number or name, or upload an on-prem service's JSON.</span><a class="button primary" href="#/add-aws">Add AWS service</a></div>`}
+        : `<div class="empty"><strong>No services yet.</strong><span>Upload an on-prem service's JSON.</span><a class="button primary" href="#/upload">Upload JSON &amp; PDFs</a></div>`}
       ${uploads.length ? `<section class="card"><h2>Recent uploads</h2><div class="table-box"><table><thead><tr><th>Uploaded</th><th>Service</th><th>Version</th><th>What changed</th><th>File</th><th>Note</th></tr></thead><tbody>
         ${uploads.map(u => `<tr><td style="white-space:nowrap">${esc(when(u.uploaded_at))}</td><td><a href="#/service/${encodeURIComponent(u.slug)}?tab=history&v=${u.version}">${esc(u.name)}</a></td>
           <td>v${u.version}</td><td>${u.version === 1 ? "First upload" : esc(countsText(u))}</td><td class="mono">${esc(u.filename)}</td><td>${esc(u.note)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
-    wireSharedFlags();
   }
 
   // One or many files: each is previewed (new, changed, identical, or an error) before anything is saved.
-  // An AWS shared service is not uploaded: give its account number or name, and ~/.aws/config says the rest.
-  async function addAwsPage() {
-    const inv = await fetch("/api/aws-inventory/home", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null);
-    const accts = (inv && inv.accounts) || [];
-    view.innerHTML = `<a class="back" href="#/">‹ All services</a>
-      <div class="head"><div><h1>Add an AWS shared service</h1><p>Pick one or more of the accounts in AWS Inventory. Nothing is uploaded; the service is made of the accounts you pick.</p></div></div>
-      <form class="card" id="aws-form" style="max-width:760px">
-        <div class="field"><span>Accounts</span>
-          <div class="multi" id="multi">
-            <button type="button" class="button multi-btn" id="multi-btn" aria-haspopup="listbox" aria-expanded="false">Select accounts ▾</button>
-            <div class="multi-panel" id="multi-panel" hidden>
-              <input type="search" id="multi-q" placeholder="Filter by name, profile or number" autocomplete="off" aria-label="Filter accounts">
-              <div class="multi-actions"><button type="button" class="button small" id="multi-all">Select all shown</button><button type="button" class="button small" id="multi-none">Clear</button></div>
-              <div class="multi-list" role="listbox" aria-multiselectable="true">${accts.length ? accts.map(a => `<label class="multi-row" data-text="${esc([a.name, a.alias, a.profile, a.account_id].join(" ").toLowerCase())}">
-                <input type="checkbox" value="${esc(a.profile)}"><span><strong>${esc(a.name || a.alias || a.profile)}</strong>
-                <small class="mono muted">${esc(a.profile)} · ${esc(a.account_id || "number not known yet")}</small></span><span class="env-pill">${esc(a.env || "—")}</span></label>`).join("")
-                : `<p class="muted" style="margin:8px">No accounts in AWS Inventory yet. Add them there first.</p>`}</div>
-            </div>
-          </div>
-          <div class="chips" id="picked" style="margin-top:8px"></div>
-        </div>
-        <label class="field">Service name <small class="muted">optional; the shared part of the first profile's name if empty</small><input type="text" name="name" autocomplete="off" placeholder="e.g. Secure Access"></label>
-        <div class="form-message"></div>
-        <div class="actions"><button type="submit" class="button primary" id="aws-go" disabled>Add the service</button></div>
-      </form>`;
-    const form = $("#aws-form"), go = $("#aws-go"), panel = $("#multi-panel"), btn = $("#multi-btn");
-    const boxes = () => [...panel.querySelectorAll('input[type="checkbox"]')];
-    const refresh = () => {
-      const on = boxes().filter(b => b.checked);
-      btn.textContent = on.length ? `${on.length} account${on.length === 1 ? "" : "s"} selected ▾` : "Select accounts ▾";
-      $("#picked").innerHTML = on.map(b => `<span class="chip plain">${esc(b.value)}</span>`).join("");
-      go.disabled = !on.length;
-    };
-    const setOpen = open => { panel.hidden = !open; btn.setAttribute("aria-expanded", String(open)); if (open) $("#multi-q").focus(); };
-    btn.addEventListener("click", () => setOpen(panel.hidden));
-    document.addEventListener("click", function away(e) {
-      if (!document.body.contains(panel)) { document.removeEventListener("click", away); return; }
-      if (!$("#multi").contains(e.target)) setOpen(false);
-    });
-    panel.addEventListener("change", refresh);
-    $("#multi-q").addEventListener("input", e => {
-      const q = e.target.value.trim().toLowerCase();
-      panel.querySelectorAll(".multi-row").forEach(r => { r.hidden = !!q && !q.split(/\s+/).every(w => r.dataset.text.includes(w)); });
-    });
-    $("#multi-all").addEventListener("click", () => { panel.querySelectorAll(".multi-row:not([hidden]) input").forEach(b => { b.checked = true; }); refresh(); });
-    $("#multi-none").addEventListener("click", () => { boxes().forEach(b => { b.checked = false; }); refresh(); });
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      go.disabled = true;
-      try {
-        const r = await call("/aws/services/accounts", "POST", {name: form.name.value.trim(), profiles: boxes().filter(b => b.checked).map(b => b.value)});
-        location.hash = `#/service/${encodeURIComponent(r.slug)}`;
-      } catch (e) { showError(form.querySelector(".form-message"), e); go.disabled = false; }
-    });
-  }
-
   async function uploadPage(params) {
     view.innerHTML = `<div class="head"><div><h1>Upload</h1><p>Drop JSON files and their PDFs (TADs) together, or either alone. Each JSON is matched to its service by its application name, so OWL tells you whether it is new, unchanged, or exactly what changed; each PDF goes to the service whose JSON names it as its source file. Nothing is saved until you press Save.</p></div></div>
       <section class="card"><form id="pick" class="form">
         <label class="drop" id="drop"><strong>Choose or drop JSON and PDF files</strong><span class="muted">One JSON per service, each with an "application" name and an "environments" object. A JSON for an existing service becomes its next version; a PDF is kept with its service and opens from its page.</span>
           <input type="file" name="file" accept=".json,application/json,.pdf,application/pdf" multiple required></label>
         <div class="form-row">
-          <label class="field">New services are<select name="platform"><option value="">Read from each file (AWS when it names an AWS account or region)</option><option value="onprem">On-prem</option><option value="aws">AWS</option></select></label>
+          <input type="hidden" name="platform" value="onprem">
           <label class="field">Note for these versions (optional)<input type="text" name="note" placeholder="Where the values come from, e.g. TADs approved 5 Dec"></label>
         </div>
       </form><div id="result"></div></section>`;
@@ -317,7 +252,7 @@
     const locationCard = `
         <section class="card" id="loc-card"${openLoc ? "" : " hidden"}><div class="card-head"><h2>Platform and location</h2><button type="button" class="link-button" id="loc-close">Close</button></div><p class="muted" style="margin:0">On-prem: the site and zones it lives in (one or more); BMC Helix checks a project includes at least one of them. AWS: the accounts (one or more) and regions it lives in.</p>
           <form id="loc" style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
-            <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"], ["aws", "AWS"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
+            <div class="segmented" role="radiogroup" aria-label="Platform">${[["onprem", "On-prem"]].map(([k, l]) => `<label><input type="radio" name="platform" value="${k}"${s.platform === k ? " checked" : ""}> ${l}</label>`).join("")}</div>
             <div id="loc-onprem"${s.platform === "aws" ? " hidden" : ""} style="display:flex;flex-direction:column;gap:14px">${locations.map(l => `<fieldset><legend>${esc(l.label)}</legend><div class="toggles">
               ${l.zones.map(z => `<label class="toggle"><input type="checkbox" data-site="${esc(l.site)}" value="${esc(z)}"${s.platform !== "aws" && s.site === l.site && (s.zones || []).includes(z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></fieldset>`).join("")}</div>
             <div id="loc-aws"${s.platform === "aws" ? "" : " hidden"} style="display:flex;flex-direction:column;gap:10px">
@@ -396,7 +331,7 @@
           ${x.note ? `<p class="tl-note">${esc(x.note)}</p>` : ""}
           ${x.version === 1 ? `<details><summary class="link-button" style="text-decoration:none">Show the ${x.changes.length} values</summary>${changesTable(x.changes)}</details>`
             : changesTable(x.changes)}</li>`).join("")}</ol></section>
-        <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from Shared Services. The JSON copies on disk stay.</p>
+        <details class="card"><summary><strong>Delete service</strong></summary><p class="muted">Deletes this service and its versions from On-prem services. The JSON copies on disk stay.</p>
           <div class="actions"><input type="text" id="confirm" placeholder="Type ${esc(slug)}" aria-label="Type the service id to confirm" style="max-width:220px"><button class="button danger" id="delete" type="button">Delete</button></div><div id="del-error"></div></details>`;
     }
     view.innerHTML = `<a class="back" href="#/">‹ All services</a>
@@ -527,12 +462,11 @@
     const [path, query = ""] = location.hash.replace(/^#/, "").split("?");
     const params = new URLSearchParams(query);
     const parts = path.split("/").filter(Boolean);
-    const nav = parts[0] === "upload" ? "upload" : parts[0] === "add-aws" ? "add-aws" : "services";
+    const nav = parts[0] === "upload" ? "upload" : "services";
     document.querySelectorAll(".rail a[data-nav]").forEach(a => a.dataset.nav === nav && parts[0] !== "service" ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     markRail();
     try {
       if (parts[0] === "upload") await uploadPage(params);
-      else if (parts[0] === "add-aws") await addAwsPage();
       else if (parts[0] === "service" && parts[1]) await servicePage(decodeURIComponent(parts[1]), params);
       else await servicesPage();
     } catch (e) { view.innerHTML = `<div class="error" role="alert">Could not load this page: ${esc(e.message)}. Check that OWL's backend is running.</div>`; }
@@ -564,7 +498,7 @@
     // An AWS service sits under each account it lives in.
     const placesOf = s => s.platform === "aws" ? (s.places.length ? s.places.map(p => p.name ? `${p.name} · ${p.account}` : p.account || "Account not set") : ["Account not set"])
       : [s.location.split(" › ")[0]];
-    const platforms = [["onprem", "On-prem"], ["aws", "AWS"], ["none", "Location not set"]];
+    const platforms = [["onprem", "On-prem"], ["none", "Location not set"]];
     const folder = (key, summary, count, inner, cls) => `<details class="${cls}" data-fold="${esc(key)}"${closed.has(key) ? "" : " open"}>
       <summary><span class="chev" aria-hidden="true"></span><span class="grow">${esc(summary)}</span><span class="count">${count}</span></summary>${inner}</details>`;
     $("#rail-services").innerHTML = platforms.map(([p, label]) => {
@@ -611,7 +545,7 @@
   };
   const railStatus = () => call("/services").then(({services}) => {
     $("#rail-status").textContent = `${services.length} service${services.length === 1 ? "" : "s"}`;
-    railServices = services;
+    railServices = services.filter(s => s.platform !== "aws");
     if ($("#rail-q").value.trim()) railSearch(); else drawRail();
   }).catch(() => {});
   $("#rail-q").addEventListener("input", () => { clearTimeout(railTimer); railTimer = setTimeout(railSearch, 200); });

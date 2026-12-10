@@ -22,10 +22,10 @@ PLACEHOLDERS = {
     "justification": "Business justification", "env": "dev / stage / mtf / prod", "env_label": "Dev / Stage / MTF / Prod",
     "env_upper": "DEV / STAGE / MTF / PROD", "account_id": "AWS account ID", "account_name": "AWS account name",
     "region": "AWS region", "vpc_id": "AWS VPC", "azure_subscription": "Azure subscription", "azure_region": "Azure region",
-    "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from Shared Services)",
+    "azure_vnet": "Azure VNet", "onprem_services": "Shared services' details for this environment (from On-prem services and AWS Inventory)",
     "onprem_zones": "On-prem zones (US Central EZ2, …)", "tech_assets": "Tech asset names",
     "tech_asset_ids": "Tech asset IDs", "tats": "TATs", "asset_owners": "Tech asset owners", "asset_uuids": "Tech asset UUIDs",
-    "shared_services": "Names of the shared services picked (from Shared Services)", "change_class": "Planned change class", "window_start": "Window start (ISO)",
+    "shared_services": "Names of the shared services picked (from On-prem services and AWS Inventory)", "change_class": "Planned change class", "window_start": "Window start (ISO)",
     "window_end": "Window end (ISO)", "window_start_smartit": "Window start in the Smart IT date format",
     "window_end_smartit": "Window end in the Smart IT date format", "work_items": "This environment's work items, one per line",
     "excel_path": "Path of the generated Excel (attachment)", "excel_filename": "File name of the generated Excel",
@@ -101,7 +101,7 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         "tats": ", ".join(a["tat"] for a in assets if a["tat"]),
         "asset_owners": ", ".join(sorted({a["owner"] for a in assets if a["owner"]})),
         "asset_uuids": ", ".join(a["uuid"] for a in assets if a["uuid"]),
-        # The shared services picked from Shared Services, by name (the old fixed list is gone).
+        # The shared services picked (On-prem services and AWS Inventory), by name (the old fixed list is gone).
         "shared_services": ", ".join(names),
         "change_class": window.get("change_class", ""), "window_start": window.get("start", ""),
         "window_end": window.get("end", ""), "window_start_smartit": smartit_date(window.get("start", ""), fmt),

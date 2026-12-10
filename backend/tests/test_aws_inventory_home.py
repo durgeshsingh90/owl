@@ -35,7 +35,7 @@ class HomeScreensTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.out = self.root / "inventory"
-        self.env = patch.dict(os.environ, {"OWL_DB_PATH": str(self.root / "owl.db"), "OWL_CONFIG_DIR": str(self.root / "config"),
+        self.env = patch.dict(os.environ, {"OWL_DB_PATH": str(self.root / "owl.db"), "OWL_ONPREM_DB_PATH": str(self.root / "onprem.db"), "OWL_CONFIG_DIR": str(self.root / "config"),
                                            "OWL_AWS_SCRIPTS_DIR": str(self.root)})
         self.env.start()
         inv.write_json(self.root / "aws_accounts.json", {"settings": {"regions": ["us-east-1"]}, "accounts": {
@@ -302,6 +302,18 @@ class SharedFlagTest(HomeScreensTest):
             client.put(f"{API}/accounts/payments-prod/shared", json={"shared": False})
             self.assertFalse(rows()["payments-prod"]["is_shared"])
             self.assertEqual(client.put(f"{API}/accounts/nope/shared", json={"shared": True}).status_code, 404)
+
+    def test_marking_accounts_shared_keeps_one_service_per_family(self):
+        from app.onprem import store
+        with TestClient(app) as client:
+            r = client.put(f"{API}/accounts/payments-nonp/shared", json={"shared": True}).json()
+            client.put(f"{API}/accounts/payments-prod/shared", json={"shared": True})
+            aws = [s for s in store.services() if s.get("platform") == "aws"]
+            self.assertEqual(len(aws), 1)
+            self.assertEqual(r["service"], aws[0]["slug"])
+            self.assertEqual({p["profile"] for p in aws[0]["places"]}, {"payments-nonp", "payments-prod"})
+            home = client.get(f"{API}/home").json()["accounts"]
+            self.assertEqual({a["family"] for a in home}, {"payments"})
 
     def test_accounts_in_a_shared_service_are_shared_by_default(self):
         with patch("app.onprem.store.aws_service_accounts", return_value=({"payments-nonp"}, set())), TestClient(app) as client:
