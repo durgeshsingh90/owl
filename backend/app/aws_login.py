@@ -1,28 +1,29 @@
-"""Logs in to AWS accounts the way the user's own aws_login.py does, built into OWL.
+"""Logs in to AWS accounts, built into OWL, with boto3 (no `aws` CLI).
 
-Same logic, same commands: find the profile of an account in ~/.aws/config (the section whose sso_account_id is
-the account number), drop old credentials and CA bundle from the environment, then run
+Find the profile of an account in ~/.aws/config (the section whose sso_account_id is the account number, or the profile
+name itself), then
 
-    aws sts get-caller-identity --profile <profile> --no-verify-ssl   (already signed in? then done)
-    aws sso login --profile <profile> --no-verify-ssl
-    aws sts get-caller-identity --profile <profile> --no-verify-ssl
+    1. is it signed in already?  sts get-caller-identity through the SSO token and role credentials  ->  done
+    2. no: the IAM Identity Center device sign-in (the browser opens for the approval), the token is saved in
+       ~/.aws/sso/cache, the same place the AWS CLI uses, so the CLI and OWL share one sign-in
+    3. check again
 
-through the shell. An account that already answers the get-caller-identity check is not logged in again.
-Nothing is asked and no window of its own is needed: the accounts are on the command line, the browser opens for
-the SSO sign-in, and everything printed goes to OWL's login log.
+An account that shares the SSO start URL of a signed-in one needs no browser at all. Several sign-ins at the same time
+open one browser approval, not several. Everything is verified with verify=False, as the scripts always did.
 A profile name works as well as an account number.
 
     python aws_login.py [--result result.json] ACCOUNT_OR_PROFILE [ACCOUNT_OR_PROFILE ...]
 
-It is standalone on purpose (standard library only), so it also runs by hand from a command prompt.
-Exit code 0 when every account logged in, 1 when one did not.
+Exit code 0 when every account logged in, 1 when one did not. What is printed goes to OWL's login log.
 """
 import configparser
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import aws_boto  # noqa: E402
 
 AWS_CONFIG = Path(os.environ.get("OWL_AWS_CONFIG") or os.environ.get("AWS_CONFIG_FILE") or Path.home() / ".aws" / "config")
 
@@ -48,34 +49,28 @@ DIAG = [""]
 LAST = {"said": ""}  # the last thing a failed command said: the reason shown in OWL
 
 
-def run(cmd):
-    """Runs one command through the shell, its output into this process's output (OWL's login log). No window."""
-    print("\n" + "=" * 120)
-    print(cmd)
-    print("=" * 120, flush=True)
-    result = subprocess.run(cmd, shell=True, capture_output=True)
-    text = ((result.stdout or b"") + b"\n" + (result.stderr or b"")).decode("utf-8", "replace").strip()
-    if text:
-        print(text, flush=True)
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    LAST["said"] = lines[-1][:300] if lines else f"exit code {result.returncode}"
-    return result.returncode == 0
-
-
-CA_VARS = ("AWS_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "AWS_CONFIG_FILE")
-
-
 def diagnostics():
-    """Which aws this process runs and which certificate or proxy settings it has: the usual difference between a login
-    that works in a terminal and one that fails here."""
-    import shutil
-    where = shutil.which("aws") or "not found on PATH"
+    """Which boto3 and which config this process uses, and the state of the SSO token: what differs when a login works
+    in one place and not in another."""
     try:
-        version = subprocess.run("aws --version", shell=True, capture_output=True, timeout=30).stdout.decode("utf-8", "replace").strip()
-    except (OSError, subprocess.SubprocessError):
-        version = "unknown"
-    names = [v for v in CA_VARS if os.environ.get(v)]
-    return f"aws: {where} ({version[:80]}); set here: {', '.join(names) or 'none of ' + ', '.join(CA_VARS[:4])}"
+        import boto3
+        version = f"boto3 {boto3.__version__}"
+    except ImportError:
+        version = "boto3 not installed"
+    names = [v for v in ("AWS_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "AWS_PROFILE") if os.environ.get(v)]
+    return f"{version}; config {aws_boto.config_path()}; set here: {', '.join(names) or 'none of the proxy or certificate variables'}"
+
+
+def say_error(e):
+    LAST["said"] = (getattr(e, "message", "") or str(e))[:300]
+    print(LAST["said"], flush=True)
+
+
+def check(profile):
+    ok, why = aws_boto.signed_in(profile)
+    if not ok:
+        LAST["said"] = why or "not signed in"
+    return ok, why
 
 
 def process_account(account_id):
@@ -93,21 +88,22 @@ def process_account(account_id):
     print(f"Profile : {profile}")
     print(DIAG[0], flush=True)
 
-    # Prevent old credentials or CA bundle from interfering
-    os.environ.pop("AWS_ACCESS_KEY_ID", None)
-    os.environ.pop("AWS_SECRET_ACCESS_KEY", None)
-    os.environ.pop("AWS_SESSION_TOKEN", None)
-    os.environ.pop("AWS_CA_BUNDLE", None)
-
-    check = f"aws sts get-caller-identity --profile {profile} --no-verify-ssl"
-    if run(check):  # a live session already: nothing to log in
+    ok, why = check(profile)  # a live session already: nothing to log in
+    if ok:
         print(f"\nALREADY SIGNED IN: {account_id}")
         return True, profile
+    print(f"Not signed in yet: {why}", flush=True)
 
-    for cmd in (f"aws sso login --profile {profile} --no-verify-ssl", check):
-        if not run(cmd):
-            print(f"\nFAILED: {cmd}")
-            return False, profile
+    try:
+        aws_boto.login(profile, say=lambda line: print(line, flush=True))
+    except aws_boto.AwsError as e:
+        say_error(e)
+        print(f"\nFAILED: sign in to {profile}")
+        return False, profile
+    ok, why = check(profile)
+    if not ok:
+        print(f"\nFAILED: signed in, but the check says: {why}")
+        return False, profile
 
     print(f"\nSUCCESS: {account_id}")
     return True, profile

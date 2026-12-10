@@ -271,6 +271,35 @@ def add_siblings():
     return added
 
 
+@router.get("/sso/accounts")
+def sso_accounts():
+    """Every AWS account the signed-in SSO user can reach (boto3 sso list_accounts), with the config profile each has and
+    whether it is in the inventory already."""
+    settings, remembered = inv.saved()
+    boto = inv.aws_boto()
+    config = aws_config.profiles()
+    by_number = {}
+    for p in config:
+        if p["account_id"]:
+            by_number.setdefault(p["account_id"], []).append(p["profile"])
+    saved = {e.get("account_id"): p for p, e in remembered.items() if e.get("account_id")}
+    try:
+        start = next((p for p in boto.sso_profiles()), "")
+        accounts = boto.list_sso_accounts(start, settings)
+    except boto.AwsError as e:
+        raise HTTPException(409 if e.code == "TokenExpired" else 502, e.message)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e)[:300])
+    rows = []
+    for a in sorted(accounts, key=lambda x: x.get("accountName", "")):
+        number = a.get("accountId", "")
+        profiles = by_number.get(number, [])
+        rows.append({"account_id": number, "name": a.get("accountName", ""), "email": a.get("emailAddress", ""),
+                     "profiles": profiles, "in_inventory": number in saved or any(p in remembered for p in profiles),
+                     "inventory_profile": saved.get(number) or next((p for p in profiles if p in remembered), "")})
+    return {"accounts": rows, "total": len(rows)}
+
+
 @router.post("/accounts/discover")
 def discover_accounts():
     """Add the other environments of the accounts already saved, as found in ~/.aws/config."""
@@ -626,20 +655,10 @@ def signed_in(profile):
 
 
 def ask_signed_in(profile):
-    """(True, "") when the profile has a live session: the same aws sts get-caller-identity the login ends with;
-    otherwise (False, the last line the command said, or why it could not run)."""
-    env = {k: v for k, v in os.environ.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
-    try:
-        done = subprocess.run(f"aws sts get-caller-identity --profile {profile} --no-verify-ssl", shell=True, env=env,
-                              capture_output=True, timeout=40, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except subprocess.TimeoutExpired:
-        return False, "no answer from AWS within 40 seconds"
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, str(e)[:200]
-    if done.returncode == 0:
-        return True, ""
-    said = (done.stderr or done.stdout or b"").decode("utf-8", "replace").strip().splitlines()
-    return False, (said[-1][:240] if said else f"aws exited with code {done.returncode}")
+    """(True, "") when the profile has a live session (boto3: sts get-caller-identity through its SSO token); otherwise
+    (False, why)."""
+    settings, _ = inv.saved()
+    return inv.aws_boto().signed_in(profile, settings)
 
 
 @router.post("/login/check")

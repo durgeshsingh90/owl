@@ -57,6 +57,15 @@ def database_path():
     return folder() / settings.get("db_file", "inventory.db")
 
 
+def aws_boto():
+    """scripts/aws_boto.py: OWL's boto3 access (sign-in token, credentials, clients), shared with the scripts."""
+    if str(CODE) not in sys.path:
+        sys.path.insert(0, str(CODE))
+    import aws_boto as module
+
+    return module
+
+
 def aws_db():
     """scripts/aws_db.py: the same database code the scripts use."""
     if str(CODE) not in sys.path:

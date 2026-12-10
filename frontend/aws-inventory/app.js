@@ -190,6 +190,8 @@
       ${loginStrip(data)}
       <section class="card" id="add-card" ${rows.length ? "hidden" : ""}>
         <div><h2>Add an AWS account</h2><p class="muted" style="margin:4px 0 0">Give the account number or its name (mc-secureaccess-prod, or just mc-secureaccess). It is looked up in your AWS config file, and every environment of it (dev, stage, prod, work …) is added; accounts not signed in yet are signed in, then synced.</p></div>
+        <p style="margin:8px 0"><button class="button small" type="button" id="sso-list">List every account my SSO sign-in can reach</button> <span class="muted" id="sso-note"></span></p>
+        <div id="sso-result"></div>
         <form id="lookup-form" class="form-grid three">
           <label class="wide">Account number or name<input name="q" required placeholder="123456789012 or mc-secureaccess-prod" autocomplete="off" class="mono"></label>
           <div class="wide" id="lookup-result" aria-live="polite"></div>
@@ -234,6 +236,25 @@
     const box = $("#home-message");
     view.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => { homeFilter = b.dataset.filter; homePage().catch(failed); }));
     const card = $("#add-card");
+    const ssoButton = $("#sso-list");
+    if (ssoButton) ssoButton.addEventListener("click", async () => {
+      const out = $("#sso-result"), note = $("#sso-note");
+      ssoButton.disabled = true; note.textContent = "Asking AWS…"; out.innerHTML = "";
+      try {
+        const r = await get("/sso/accounts");
+        note.textContent = `${plural(r.total, "account")} found`;
+        out.innerHTML = `<div class="table-box" style="max-height:340px;overflow:auto"><table><thead><tr><th>Account</th><th>Number</th><th>Profile in your AWS config</th><th></th></tr></thead><tbody>
+          ${r.accounts.map(a => `<tr><td>${esc(a.name)}</td><td class="mono">${esc(a.account_id)}</td>
+            <td class="mono">${a.profiles.length ? esc(a.profiles.join(", ")) : `<span class="muted">none</span>`}</td>
+            <td class="right">${a.in_inventory ? `<span class="chip ok">In inventory</span>` : a.profiles.length ? `<button class="button small" type="button" data-sso-add="${esc(a.profiles[0])}">Add</button>` : `<span class="muted">needs a profile</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+        out.querySelectorAll("[data-sso-add]").forEach(b => b.addEventListener("click", async () => {
+          b.disabled = true;
+          try { await send("/accounts", "POST", {profile: b.dataset.ssoAdd, name: "", env: "", regions: []}); b.replaceWith(Object.assign(document.createElement("span"), {className: "chip ok", textContent: "Added"})); }
+          catch (e) { b.disabled = false; note.textContent = e.message; }
+        }));
+      } catch (e) { note.textContent = e.message; }
+      ssoButton.disabled = false;
+    });
     const lookup = $("#lookup-form"), found = $("#lookup-result"), addButton = $("#lookup-add");
     let looked = null, lookTimer = null;
     const showFound = r => {

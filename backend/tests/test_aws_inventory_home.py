@@ -179,7 +179,7 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual(client.get(f"{API}/counts?accounts=nobody").status_code, 404)
 
     def test_add_rename_and_remove_an_account(self):
-        for name in ("aws_inventory.py", "aws_db.py"):
+        for name in ("aws_inventory.py", "aws_db.py", "aws_boto.py"):
             (self.root / name).write_text((SCRIPTS / name).read_text())
         with TestClient(app) as client:
             bad = client.post(f"{API}/accounts", json={"profile": "x; rm -rf /"})
@@ -201,20 +201,18 @@ class HomeScreensTest(unittest.TestCase):
             self.assertNotIn("payments-nonp", json.loads((self.root / "aws_accounts.json").read_text())["accounts"])
 
     def test_a_login_can_be_stopped_and_an_old_script_setting_is_ignored(self):
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        fake = bin_dir / "aws"
-        fake.write_text("#!/bin/sh\nsleep 30\n")
-        fake.chmod(0o755)
+        slow = self.root / "slow_login.py"  # a login waiting for the browser
+        slow.write_text("import time\ntime.sleep(60)\n")
         config = self.root / "aws-config"
         config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n")
         script = self.root / "aws_login.py"
         script.write_text("raise SystemExit('the old script must not run')\n")
         inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}}})
-        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config)}), patch("app.api.aws_inventory_home.BUILTIN_LOGIN", slow), \
+                TestClient(app) as client:
             client.put(f"{API}/login/settings", json={"script": str(script)})
             started = client.post(f"{API}/login", json={}).json()
-            self.assertIn("aws_login.py", started["command"])  # OWL's own app/aws_login.py, not the saved script
+            self.assertIn("slow_login.py", started["command"])  # OWL's own login, not the saved script
             self.assertNotIn(str(script), started["command"])
             self.assertTrue(client.get(f"{API}/login").json()["running"])
             self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 200)
@@ -222,73 +220,58 @@ class HomeScreensTest(unittest.TestCase):
             self.assertEqual((stopped["state"], stopped["running"]), ("stopped", False))
             self.assertEqual(client.post(f"{API}/login/stop", json={}).status_code, 409)
 
-    def test_built_in_login_uses_the_users_logic(self):
-        """No script to point at: OWL logs in itself, with aws sso login then aws sts get-caller-identity, both
-        --no-verify-ssl, per profile found in ~/.aws/config by account number (or by name), old credentials dropped."""
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        record = self.root / "aws-calls.txt"
-        fake = bin_dir / "aws"
-        fake.write_text(f'#!/bin/sh\necho "$* | key=${{AWS_ACCESS_KEY_ID:-none}} ca=${{AWS_CA_BUNDLE:-none}}" >> "{record}"\n'
-                        'case "$*" in *b-prod*) echo "The SSO session associated with this profile has expired" >&2; exit 1;; esac\nexit 0\n')
-        fake.chmod(0o755)
+    def test_built_in_login_uses_boto3(self):
+        """OWL logs in itself: the profile is found by account number or name; an account that is signed in already is not
+        logged in again; one that is not goes through the boto3 device sign-in; each result is written as it goes."""
+        import importlib
+        import json as _json
         config = self.root / "aws-config"
-        config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n\n[profile b-prod]\nsso_account_id = {PROD}\n")
-        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}}})
-        env = {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-               "AWS_ACCESS_KEY_ID": "OLD", "AWS_CA_BUNDLE": "/old/bundle.pem"}
-        # the status polls would also check the sessions (their own sts calls); this test follows the login script's calls only
-        with patch.dict(os.environ, env), patch("app.api.aws_inventory_home.refresh_bulk", lambda status: status), TestClient(app) as client:
-            self.assertTrue(client.get(f"{API}/login").json()["settings"]["builtin"])
-            self.assertTrue(client.get(f"{API}/home").json()["login"]["configured"])
-            self.assertEqual(client.post(f"{API}/login", json={"profiles": ["nope"]}).status_code, 404)
-            started = client.post(f"{API}/login", json={}).json()
-            self.assertEqual(started["profiles"], ["a-dev", "b-prod"])
-            for _ in range(150):
-                status = client.get(f"{API}/login").json()
-                if status.get("state") != "running":
-                    break
-                time.sleep(0.1)
-            else:
-                self.fail("the login did not end")
-        calls = [c for c in record.read_text().splitlines() if not c.startswith("--version")]  # the diagnostics line
-        # a-dev answers the check, so it is not logged in again; b-prod fails the check, its sso login fails too
-        self.assertEqual(calls[0], "sts get-caller-identity --profile a-dev --no-verify-ssl | key=none ca=none")
-        self.assertEqual(calls[1], "sts get-caller-identity --profile b-prod --no-verify-ssl | key=none ca=none")
-        self.assertEqual(calls[2], "sso login --profile b-prod --no-verify-ssl | key=none ca=none")
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(status["state"], "failed")
-        self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "failed"})
-        self.assertIn("b-prod", status["message"])
-        self.assertIn("has expired", status["message"])  # the reason the AWS CLI gave
-        self.assertIn("has expired", status["profiles"]["b-prod"]["message"])
+        config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n\n[profile b-prod]\nsso_account_id = {PROD}\n\n[profile c-x]\nsso_account_id = 333333333333\n")
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config)}):
+            login = importlib.import_module("app.aws_login")
+            importlib.reload(login)
+            calls = []
+            def signed_in(profile, settings=None):
+                calls.append(("check", profile))
+                ok = profile == "a-dev" or ("login", profile) in calls
+                return ok, "" if ok else "The SSO session associated with this profile has expired"
+            def sign_in(profile, **kw):
+                calls.append(("login", profile))
+                if profile == "c-x":
+                    raise login.aws_boto.AwsError("AccessDeniedException", "The sign-in was denied in the browser.")
+                return True
+            result = self.root / "result.json"
+            with patch.object(login.aws_boto, "signed_in", signed_in), patch.object(login.aws_boto, "login", sign_in):
+                code = login.main(["--result", str(result), NONP, "b-prod", "333333333333"])
+        done = _json.loads(result.read_text())
+        self.assertEqual(code, 1)
+        self.assertTrue(done[NONP]["ok"] and done["b-prod"]["ok"])
+        self.assertFalse(done["333333333333"]["ok"])
+        self.assertIn("denied", done["333333333333"]["error"])
+        self.assertNotIn(("login", "a-dev"), calls)  # signed in already
+        self.assertIn(("login", "b-prod"), calls)
 
     def test_check_says_who_is_already_signed_in(self):
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        fake = bin_dir / "aws"
-        fake.write_text('#!/bin/sh\ncase "$*" in *sts\\ get-caller-identity*b-prod*) exit 255;; esac\nexit 0\n')
-        fake.chmod(0o755)
         inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {}, "b-prod": {}}})
-        with patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+        fake = lambda profile: (profile != "b-prod", "" if profile != "b-prod" else "The SSO session has expired")
+        with patch("app.api.aws_inventory_home.ask_signed_in", fake), TestClient(app) as client:
             r = client.post(f"{API}/login/check", json={"profiles": ["a-dev", "b-prod"]})
             self.assertEqual(r.json()["profiles"], {"a-dev": True, "b-prod": False})
             self.assertIn("b-prod", r.json()["errors"])
             self.assertEqual(client.post(f"{API}/login/check", json={"profiles": ["nope"]}).status_code, 404)
 
     def test_each_account_signs_in_on_its_own(self):
-        from app.api import aws_inventory_home as home_api
-        home_api.SINGLE.clear()
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
+        """Each Sign in button starts its own login process; the sign-in table (a live check) says who is in."""
+        import sys
         marker = self.root / "signed-in"
-        fake = bin_dir / "aws"
-        fake.write_text(f'#!/bin/sh\ncase "$*" in\n *"sso login"*b-prod*) touch {marker}; exit 0;;\n *"sts get-caller-identity"*b-prod*) [ -f {marker} ] && exit 0; echo "token expired" >&2; exit 255;;\nesac\nexit 0\n')
-        fake.chmod(0o755)
+        login = self.root / "fake_login.py"  # stands in for aws_login.py: signs in, then reports it as the real one does
+        login.write_text("import sys, json, pathlib\nargs = sys.argv[1:]\nresult = args[args.index('--result') + 1]\n"
+                         f"pathlib.Path({str(marker)!r}).write_text('x')\n"
+                         "pathlib.Path(result).write_text(json.dumps({a: {'profile': a, 'ok': True} for a in args[2:]}))\n")
         inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {"a-dev": {"account_id": "111"}, "b-prod": {"account_id": "222"}}})
-        config = self.root / "cfg"
-        config.write_text("[profile a-dev]\nsso_account_id = 111\n[profile b-prod]\nsso_account_id = 222\n")
-        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}), TestClient(app) as client:
+        fake = lambda profile: (True, "") if profile == "a-dev" or marker.exists() else (False, "token expired")
+        with patch("app.api.aws_inventory_home.ask_signed_in", fake), patch("app.api.aws_inventory_home.BUILTIN_LOGIN", login), \
+                TestClient(app) as client:
             rows = {a["profile"]: a for a in client.get(f"{API}/login/accounts?check=true").json()["accounts"]}
             self.assertTrue(rows["a-dev"]["signed_in"])
             self.assertFalse(rows["b-prod"]["signed_in"])
@@ -381,3 +364,20 @@ class NewTagTest(unittest.TestCase):
         self.assertTrue(is_new("20261210T100000Z", "a", last, {}))
         self.assertFalse(is_new("20261201T100000Z", "b", last, {}))  # its own last sync, but not the latest one
         self.assertFalse(is_new("20261210T100000Z", "a", last, {"a": "20261210T100000Z"}))  # seen
+
+
+class SsoAccountsTest(HomeScreensTest):
+    def test_every_account_of_the_sso_sign_in_is_listed(self):
+        config = self.root / "cfg"
+        config.write_text(f"[profile payments-nonp]\nsso_account_id = {NONP}\n")
+        import aws_boto as boto
+        accounts = [{"accountId": NONP, "accountName": "Payments NonP"}, {"accountId": "999999999999", "accountName": "Other"}]
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config)}), patch.object(boto, "sso_profiles", lambda: ["payments-nonp"]), \
+                patch.object(boto, "list_sso_accounts", lambda *a, **k: accounts), TestClient(app) as client:
+            r = client.get(f"{API}/sso/accounts").json()
+        rows = {a["account_id"]: a for a in r["accounts"]}
+        self.assertEqual(r["total"], 2)
+        self.assertTrue(rows[NONP]["in_inventory"])
+        self.assertEqual(rows[NONP]["profiles"], ["payments-nonp"])
+        self.assertEqual(rows["999999999999"]["profiles"], [])
+        self.assertFalse(rows["999999999999"]["in_inventory"])

@@ -122,7 +122,7 @@ class AwsInventoryTests(unittest.TestCase):
 
     def scripts(self):
         """The real scripts next to the test's aws_accounts.json, as in the repo."""
-        for name in ("aws_inventory.py", "aws_db.py", "aws_commands.json", "aws_compare.py", "aws_compare.json",
+        for name in ("aws_inventory.py", "aws_db.py", "aws_boto.py", "aws_commands.json", "aws_compare.py", "aws_compare.json",
                      "aws_project.py", "aws_project.json"):
             shutil.copy(SCRIPTS / name, self.root / name)
 

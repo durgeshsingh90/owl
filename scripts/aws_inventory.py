@@ -82,6 +82,8 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import aws_boto  # noqa: E402 - boto3 access (sign-in token, credentials, clients); needs boto3
 COMMANDS_FILE = HERE / "aws_commands.json"
 ACCOUNTS_FILE = HERE / "aws_accounts.json"
 
@@ -204,14 +206,7 @@ def watch_stop_file(path):
             path.unlink()
         except OSError:
             continue
-        STOP_REQUESTED.set()
-        with CALLS_LOCK:
-            calls = list(CALLS)
-        for call in calls:
-            try:
-                call.kill()
-            except OSError:
-                pass
+        STOP_REQUESTED.set()  # calls in flight end by themselves (their read timeout); no new one starts
         _thread.interrupt_main()
 
 
@@ -270,92 +265,33 @@ class Stopped(Exception):
     """Ctrl+C was pressed: stop starting new work and save nothing half done."""
 
 
-class AwsError(Exception):
-    def __init__(self, code, message):
-        super().__init__(f"{code}: {message}")
-        self.code = code
-        self.message = message
-
-    @classmethod
-    def from_stderr(cls, stderr):
-        lines = [l for l in stderr.strip().splitlines() if l.strip() and "Warning" not in l and "warnings.warn" not in l]
-        text = lines[-1] if lines else stderr.strip()
-        m = re.search(r"An error occurred \(([^)]+)\)", text)
-        if m:
-            return cls(m.group(1), text)
-        if "Connect timeout" in text or "Read timeout" in text or "timed out" in text:
-            return cls("Timeout", text)
-        if "Could not connect to the endpoint" in text:
-            return cls("EndpointConnectionError", text)
-        if "could not be found" in text and "profile" in text:
-            return cls("ProfileNotFound", text)
-        if "Token" in text and ("expired" in text or "SSO" in text):
-            return cls("TokenExpired", text)
-        return cls("CliError", text)
+AwsError = aws_boto.AwsError  # code (AccessDenied, Timeout, TokenExpired, ...) and message, from boto3's exceptions
 
 
 class Aws:
-    """Runs `aws <args>` for one profile and returns the parsed JSON output."""
+    """Runs one command of aws_commands.json for one profile with boto3 and returns the parsed JSON, as the CLI printed it."""
 
     def __init__(self, profile, settings, gate, stop=None):
         self.profile = profile
         self.settings = settings
         self.gate = gate
         self.stop = stop
-        # As in the login script that works in a terminal: old credentials or a CA bundle left in the environment must not
-        # interfere with the profile's own SSO session.
-        self.env = {k: v for k, v in os.environ.items()
-                    if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
-        self.env.update({"AWS_PAGER": "", "PYTHONWARNINGS": "ignore"})
-        self.env.setdefault("AWS_RETRY_MODE", "adaptive")
-        self.env.setdefault("AWS_MAX_ATTEMPTS", "10")
 
     def __call__(self, args, region=None, query=None):
-        s = self.settings
-        # aws <service> <operation> ... --profile <profile> --no-verify-ssl, then the options the script needs.
-        cmd = [s["aws_cli"], *args, "--profile", self.profile]
-        if not s["verify_ssl"]:
-            cmd.append("--no-verify-ssl")
-        cmd += ["--output", "json", "--no-cli-pager",
-                "--cli-connect-timeout", str(s["connect_timeout"]), "--cli-read-timeout", str(s["read_timeout"])]
-        if region:
-            cmd += ["--region", region]
-        if query:
-            cmd += ["--query", query]
-        for attempt in range(s["timeout_retries"] + 1):
+        for attempt in range(self.settings["timeout_retries"] + 1):
             try:
-                return self.run(cmd)
+                return self.run(args, region, query)
             except AwsError as e:
-                if e.code != "Timeout" or attempt == s["timeout_retries"]:
+                if e.code != "Timeout" or attempt == self.settings["timeout_retries"]:
                     raise
                 log.info("%s %s: timed out, trying again: %s", self.profile, region, " ".join(args))
 
-    def run(self, cmd):
-        log.debug("run %s", " ".join(cmd))
+    def run(self, args, region, query):
+        log.debug("run %s", " ".join(args))
         with self.gate:
-            if self.stop and self.stop.is_set():
+            if (self.stop and self.stop.is_set()) or STOP_REQUESTED.is_set():
                 raise Stopped()
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
-            with CALLS_LOCK:
-                CALLS.add(p)
-            try:
-                stdout, stderr = p.communicate(timeout=self.settings["call_timeout"])
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.communicate()
-                raise AwsError("Timeout", f"no answer in {self.settings['call_timeout']}s")
-            finally:
-                with CALLS_LOCK:
-                    CALLS.discard(p)
-        if p.returncode != 0:
-            # Ctrl+C reaches the aws processes too, often before the script sees it: their
-            # failure is the stop, not an AWS error.
-            interrupted = p.returncode in (130, -signal.SIGINT) or "KeyboardInterrupt" in stderr
-            if interrupted or STOP_REQUESTED.is_set() or (self.stop and self.stop.is_set()):
-                raise Stopped()
-            raise AwsError.from_stderr(stderr)
-        out = stdout.strip()
-        return json.loads(out) if out else None
+            return aws_boto.call(self.profile, args, region, query, self.settings)
 
 
 class Gate:
@@ -1808,11 +1744,7 @@ def cmd_add(args):
     if args.file:
         profiles += [l.strip() for l in Path(args.file).read_text().splitlines() if l.strip() and not l.startswith("#")]
     if args.all_profiles:
-        c = commands["account"]["profiles"]["command"]
-        p = subprocess.run([settings["aws_cli"], *c], capture_output=True, text=True)
-        if p.returncode != 0:
-            sys.exit(f"{' '.join(c)} failed: {p.stderr.strip()}")
-        profiles += p.stdout.split()
+        profiles += aws_boto.call("", ["configure", "list-profiles"])
     if args.match:
         profiles = [p for p in profiles if re.search(args.match, p)]
     profiles = list(dict.fromkeys(profiles))
