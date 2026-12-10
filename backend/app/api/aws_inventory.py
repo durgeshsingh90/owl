@@ -99,6 +99,11 @@ def overview():
         last = json.loads(runs["summary"]) if runs else None
         counts = {r["account_id"]: r["n"] for r in db.execute("SELECT account_id, COUNT(*) n FROM resources GROUP BY account_id")}
         regions = db.execute("SELECT COUNT(*) FROM (SELECT DISTINCT account_id, region FROM resources)").fetchone()[0]
+        top_types = {}
+        for r in db.execute("SELECT account_id, type, COUNT(*) n FROM resources GROUP BY account_id, type ORDER BY n DESC"):
+            top_types.setdefault(r["account_id"], []).append({"type": r["type"], "count": r["n"]})
+        region_counts = {r["account_id"]: r["n"] for r in db.execute(
+            "SELECT account_id, COUNT(DISTINCT region) n FROM resources GROUP BY account_id")}
         denied = {r["account_id"]: r["n"] for r in db.execute(
             "SELECT account_id, COUNT(*) n FROM type_status WHERE status = 'no_permission' GROUP BY account_id")}
         denied_details = {r["account_id"]: r["n"] for r in db.execute(
@@ -133,6 +138,8 @@ def overview():
             "average_seconds": average_of(entry), "resources": counts.get(account_id, 0),
             "no_permission": denied.get(account_id, 0) + denied_details.get(account_id, 0),
             "changes": changes.get(account_id, {}), "retry": entry.get("retry_permissions"),
+            "type_count": len(top_types.get(account_id, [])), "top_types": top_types.get(account_id, [])[:4],
+            "regions_with_resources": region_counts.get(account_id, 0), "last_seconds": entry.get("last_seconds"),
         })
     for account_id, row in accounts.items():  # in the database but no longer remembered
         if account_id not in by_id:

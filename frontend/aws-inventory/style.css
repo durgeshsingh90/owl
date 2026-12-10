@@ -382,3 +382,29 @@ details.manual form{margin-top:12px}
 @media (max-width:1100px){.topbar{right:12px}}
 .signins .si-sync{display:block;font-size:11.5px;margin-top:2px;color:var(--muted,#6b7280)}
 .signins .si-sync.syncing{color:#0a84ff;font-weight:600}.signins .si-sync.done{color:#16a34a}
+
+/* Accounts & sync: one card per account with the details that matter */
+.acct-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:14px;padding:4px 16px 18px}
+.acct-card{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.acct-card.off{opacity:.6}
+.acct-card:hover{border-color:var(--line-strong)}
+.ac-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.ac-title{min-width:0}
+.ac-title .acct strong{font-size:15px}
+.ac-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ac-state{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}
+.ac-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 14px;margin:0;padding:10px 0;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+.ac-stats div{min-width:0}
+.ac-stats dt{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.ac-stats dd{margin:2px 0 0;font-size:18px;font-weight:650}
+.ac-stats dd.small{font-size:13.5px;font-weight:600;padding-top:3px}
+.ac-stats small{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-stats .up{color:var(--ok)}.ac-stats .down{color:var(--bad)}.ac-stats .warn-text{color:#b45309}
+.ac-types{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+.ac-types .chip b{margin-left:4px;font-weight:700}
+.ac-progress{height:6px;border-radius:999px;background:var(--line-soft);overflow:hidden}
+.ac-progress span{display:block;height:100%;background:var(--accent);transition:width .4s}
+.ac-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:auto}
+@media (max-width:520px){.acct-grid{grid-template-columns:1fr}.ac-stats{grid-template-columns:repeat(2,1fr)}}
+.ac-stats dd .up,.ac-stats dd .down{background:none;padding:0;font-size:inherit;border-radius:0}
+.ac-stats dd{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}

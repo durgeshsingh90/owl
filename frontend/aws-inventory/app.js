@@ -201,23 +201,34 @@
         <div class="card-head pad"><h2>All accounts</h2>
           <div class="segmented" role="group" aria-label="Show">${[["all", `All ${number(rows.length)}`], ["prod", `Prod ${number(t.prod)}`], ["nonprod", `Non-prod ${number(t.nonprod)}`], ["shared", `Shared ${number(rows.filter(a => a.is_shared).length)}`]].map(([k, l]) =>
             `<button type="button" data-filter="${k}" aria-pressed="${homeFilter === k}">${l}</button>`).join("")}</div></div>
-        ${rows.length ? `<div class="table-box"><table class="accounts">
-          <thead><tr><th>Account</th><th>Environment</th><th>Login</th><th>Last sync</th><th>Status</th><th class="right">Commands</th><th class="right">Avg sync time</th><th>New changes</th><th><span class="sr">Sync</span></th></tr></thead>
-          <tbody>${shown.map(a => `<tr class="${a.enabled ? "" : "off"}">
-            <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}${a.is_shared ? ` <span class="chip plain">shared</span>` : ""}</strong><span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number not known yet")}</span></a></td>
-            <td><label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
-              ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></td>
-            <td class="nowrap">${loginCell(a)}</td>
-            <td class="nowrap"><span class="num">${esc(when(a.last_sync))}</span><br><small class="muted">${esc(ago(a.last_sync))}</small></td>
-            <td>${status(a)}</td>
-            <td class="right num nowrap" title="${number(a.commands_full_sweep)} on a full sweep, plus detail calls per resource">${a.syncing && a.syncing.total ? `<strong class="accent">${number(a.syncing.done)}</strong> / ${number(a.syncing.total)}` : number(a.commands)}</td>
-            <td class="right num">${esc(longDuration(a.average_seconds))}</td>
-            <td>${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : `<span class="muted">—</span>`}</td>
-            <td class="right"><button class="button small" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></td>
-          </tr>`).join("")}</tbody>
-          <tfoot><tr><td><strong>Total</strong></td><td></td><td></td><td></td><td></td><td class="right num"><strong>${number(t.commands)}</strong></td>
-            <td class="right num"><strong>${esc(longDuration(timeAll))}</strong></td><td>${t.new ? `<strong class="accent">${number(t.new)} new</strong>` : ""}</td><td></td></tr></tfoot>
-        </table></div>` : `<div class="empty"><strong>No accounts yet.</strong><span>Add the AWS CLI profile of each account you maintain.</span></div>`}
+        ${rows.length ? `<div class="acct-grid">${shown.map(a => {
+          const ch = a.changes || {}, added = ch.added || 0, modified = ch.modified || 0, removed = ch.removed || 0;
+          const types = a.top_types || [], more = (a.type_count || 0) - types.length;
+          const syncingNow = a.syncing && a.syncing.total;
+          const nice = t => String(t).replace(/^AWS::/, "").replace(/::/g, " · ");
+          return `<article class="acct-card${a.enabled ? "" : " off"}">
+          <header class="ac-head">
+            <div class="ac-title"><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong>
+              <span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number read on first login")}</span></a></div>
+            <div class="ac-tags">${a.is_shared ? `<span class="chip plain">shared</span>` : ""}${a.enabled ? "" : `<span class="chip plain">left out</span>`}
+              <label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
+              ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+          </header>
+          <div class="ac-state"><span>${loginCell(a)}</span><span>${status(a)}</span>
+            ${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : ""}</div>
+          <dl class="ac-stats">
+            <div><dt>Resources</dt><dd class="num">${number(a.resources)}</dd><small>${a.type_count ? plural(a.type_count, "type") : "none yet"}</small></div>
+            <div><dt>Regions</dt><dd class="num">${number(a.regions_with_resources || (a.regions || []).length)}</dd><small title="${esc((a.regions || []).join(", "))}">${esc((a.regions || []).slice(0, 2).join(", ") || "—")}${(a.regions || []).length > 2 ? ` +${(a.regions || []).length - 2}` : ""}</small></div>
+            <div><dt>Last sync</dt><dd class="num small">${esc(when(a.last_sync))}</dd><small>${esc(ago(a.last_sync))}${a.last_seconds ? ` · took ${esc(longDuration(a.last_seconds))}` : ""}</small></div>
+            <div><dt>Avg sync</dt><dd class="num">${esc(longDuration(a.average_seconds))}</dd><small title="${number(a.commands_full_sweep)} on a full sweep">${number(a.commands)} commands</small></div>
+            <div><dt>Last changes</dt><dd class="num">${added || modified || removed ? `<span class="up">+${number(added)}</span> <span>~${number(modified)}</span> <span class="down">−${number(removed)}</span>` : "—"}</dd><small>${added || modified || removed ? "in the last sync" : "nothing changed"}</small></div>
+            <div><dt>No permission</dt><dd class="num${a.no_permission ? " warn-text" : ""}">${number(a.no_permission)}</dd><small>${a.no_permission ? (a.retry ? "retry flagged" : "types skipped") : "all allowed"}</small></div>
+          </dl>
+          ${types.length ? `<div class="ac-types">${types.map(t => `<span class="chip plain" title="${esc(t.type)}">${esc(nice(t.type))} <b>${number(t.count)}</b></span>`).join("")}${more > 0 ? `<span class="muted">+${number(more)} more types</span>` : ""}</div>` : ""}
+          ${syncingNow ? `<div class="ac-progress" title="Commands run"><span style="width:${Math.min(100, Math.round(100 * a.syncing.done / a.syncing.total))}%"></span></div><small class="muted">Syncing now · ${number(a.syncing.done)} / ${number(a.syncing.total)} commands</small>` : ""}
+          <footer class="ac-foot"><a class="button small" href="#/accounts/${encodeURIComponent(a.profile)}">Details</a>
+            <button class="button small primary" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></footer>
+        </article>`; }).join("")}</div>` : `<div class="empty"><strong>No accounts yet.</strong><span>Add the AWS CLI profile of each account you maintain.</span></div>`}
       </section>`;
     wireTopSearch();
     const box = $("#home-message");
