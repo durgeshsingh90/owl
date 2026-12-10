@@ -44,12 +44,20 @@ def find_profile(account_id):
     return None
 
 
+LAST = {"said": ""}  # the last thing a failed command said: the reason shown in OWL
+
+
 def run(cmd):
-    """Runs one command through the shell, output into this process's output (OWL's login log). No window."""
+    """Runs one command through the shell, its output into this process's output (OWL's login log). No window."""
     print("\n" + "=" * 120)
     print(cmd)
     print("=" * 120, flush=True)
-    result = subprocess.run(cmd, shell=True)
+    result = subprocess.run(cmd, shell=True, capture_output=True)
+    text = ((result.stdout or b"") + b"\n" + (result.stderr or b"")).decode("utf-8", "replace").strip()
+    if text:
+        print(text, flush=True)
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    LAST["said"] = lines[-1][:300] if lines else f"exit code {result.returncode}"
     return result.returncode == 0
 
 
@@ -62,6 +70,7 @@ def process_account(account_id):
     profile = find_profile(account_id)
     if not profile:
         print(f"Profile not found for account {account_id}")
+        LAST["said"] = "No profile with that name or number in the AWS config."
         return False, ""
 
     print(f"Profile : {profile}")
@@ -106,7 +115,8 @@ def main(argv):
         except Exception as ex:
             print(ex)
             ok, profile = False, ""
-        results[account_id] = {"profile": profile, "ok": ok}
+            LAST["said"] = str(ex)[:300]
+        results[account_id] = {"profile": profile, "ok": ok, **({} if ok else {"error": LAST["said"]})}
         if result_file:  # written as it goes, so OWL can show who is done while the rest still run
             Path(result_file).write_text(json.dumps(results), encoding="utf-8")
     failed = [a for a, r in results.items() if not r["ok"]]

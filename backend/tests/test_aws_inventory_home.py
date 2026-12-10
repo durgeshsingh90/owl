@@ -230,7 +230,7 @@ class HomeScreensTest(unittest.TestCase):
         record = self.root / "aws-calls.txt"
         fake = bin_dir / "aws"
         fake.write_text(f'#!/bin/sh\necho "$* | key=${{AWS_ACCESS_KEY_ID:-none}} ca=${{AWS_CA_BUNDLE:-none}}" >> "{record}"\n'
-                        'case "$*" in *b-prod*) exit 1;; esac\nexit 0\n')
+                        'case "$*" in *b-prod*) echo "The SSO session associated with this profile has expired" >&2; exit 1;; esac\nexit 0\n')
         fake.chmod(0o755)
         config = self.root / "aws-config"
         config.write_text(f"[profile a-dev]\nsso_account_id = {NONP}\n\n[profile b-prod]\nsso_account_id = {PROD}\n")
@@ -259,6 +259,8 @@ class HomeScreensTest(unittest.TestCase):
         self.assertEqual(status["state"], "failed")
         self.assertEqual({p: s["status"] for p, s in status["profiles"].items()}, {"a-dev": "ok", "b-prod": "failed"})
         self.assertIn("b-prod", status["message"])
+        self.assertIn("has expired", status["message"])  # the reason the AWS CLI gave
+        self.assertIn("has expired", status["profiles"]["b-prod"]["message"])
 
     def test_check_says_who_is_already_signed_in(self):
         bin_dir = self.root / "bin"

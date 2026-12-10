@@ -439,13 +439,14 @@ def finish_login(status, code):
         if p in done:  # the built-in login says for each account whether it got in
             good = bool(done[p].get("ok"))
             profiles[p] = {"status": "ok" if good else "failed", "at": at,
-                           "message": "" if good else "Did not log in; see the login window"}
+                           "message": "" if good else (done[p].get("error") or "Did not log in; see the login log")}
         else:
             profiles[p] = {"status": "ok" if ok else "failed", "at": at, "message": message}
     failed = [p for p, v in profiles.items() if v["status"] != "ok"]
     ok = ok and not failed
-    if not ok and code == 0:
-        message = f"{len(failed)} did not log in: {', '.join(failed[:5])}"
+    if failed and (code == 0 or any(profiles[p].get("message") for p in failed)):
+        message = f"{len(failed)} did not log in: " + "; ".join(
+            f"{p} ({profiles[p]['message']})" if profiles[p].get("message") else p for p in failed[:5])
     status.update(state="done" if ok else "failed", finished=at, code=code,
                   message=f"Finished in {round(time.time() - status.get('t0', time.time()))} s" if ok else message,
                   profiles=profiles)

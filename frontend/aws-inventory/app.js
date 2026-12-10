@@ -156,6 +156,8 @@
     const loginCell = a => {
       if (a.login && a.login.status === "logging in") return `<span class="state run"><i></i>Logging in…</span>`;
       const ses = a.session || {};
+      // The last login of this profile failed: say so and why, even if the shared SSO session is still alive.
+      if (a.login && a.login.status === "failed" && a.login.message) return `<span class="state bad"><i></i>Login failed</span><br><small class="muted">${esc(a.login.message)}</small>`;
       if (ses.state === "expired") return `<span class="state warn" title="The sign-in ended ${esc(when(ses.expires_at))}"><i></i>Expired</span>`;
       if (ses.state === "valid") return `<span class="state ${ses.seconds_left < 1800 ? "warn" : "ok"}" title="Valid until ${esc(when(ses.expires_at))}"><i></i>Signed in · ${esc(timeLeft(ses.seconds_left))} left</span>`;
       if (a.login && a.login.status === "failed") return `<span class="state bad" title="${esc(a.login.message || "")}"><i></i>Login failed</span>`;
