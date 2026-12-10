@@ -879,8 +879,10 @@ def sync_run_of(db):
 
 
 def is_new(run, account, last, seen):
-    """New: the change came with the account's last sync (and has not been marked as seen)."""
-    return run == last.get(account) and run > (seen.get(account) or "")
+    """New: the change came with the latest sync of all (not an older one an account was last in) and has not been
+    marked as seen."""
+    newest = max(last.values(), default="")
+    return bool(run) and run == newest and run > (seen.get(account) or "")
 
 
 def new_counts(db, state):

@@ -372,3 +372,12 @@ class SharedFlagTest(HomeScreensTest):
             client.put(f"{API}/accounts/payments-nonp/shared", json={"shared": False})  # an explicit choice wins
             rows = {a["profile"]: a for a in client.get(f"{API}/home").json()["accounts"]}
             self.assertFalse(rows["payments-nonp"]["is_shared"])
+
+
+class NewTagTest(unittest.TestCase):
+    def test_new_means_the_latest_sync_only(self):
+        from app.api.aws_inventory_home import is_new
+        last = {"a": "20261210T100000Z", "b": "20261201T100000Z"}  # b was not in the latest sync
+        self.assertTrue(is_new("20261210T100000Z", "a", last, {}))
+        self.assertFalse(is_new("20261201T100000Z", "b", last, {}))  # its own last sync, but not the latest one
+        self.assertFalse(is_new("20261210T100000Z", "a", last, {"a": "20261210T100000Z"}))  # seen
