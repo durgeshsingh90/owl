@@ -302,7 +302,11 @@ class Aws:
         self.settings = settings
         self.gate = gate
         self.stop = stop
-        self.env = {**os.environ, "AWS_PAGER": "", "PYTHONWARNINGS": "ignore"}
+        # As in the login script that works in a terminal: old credentials or a CA bundle left in the environment must not
+        # interfere with the profile's own SSO session.
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CA_BUNDLE")}
+        self.env.update({"AWS_PAGER": "", "PYTHONWARNINGS": "ignore"})
         self.env.setdefault("AWS_RETRY_MODE", "adaptive")
         self.env.setdefault("AWS_MAX_ATTEMPTS", "10")
 
