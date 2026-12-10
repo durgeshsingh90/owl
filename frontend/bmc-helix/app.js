@@ -767,7 +767,7 @@
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
           <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
           <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
-      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${u.code === "UC-4" && linksHtml ? " wide" : ""}" id="uc-${esc(u.code)}">
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${u.code === "UC-3" && linksHtml ? " wide" : ""}" id="uc-${esc(u.code)}">
           <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
@@ -778,7 +778,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-4" ? linksHtml : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? linksHtml : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
