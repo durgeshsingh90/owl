@@ -157,7 +157,7 @@
       if (a.login && a.login.status === "logging in") return `<span class="state run"><i></i>Logging in…</span>`;
       const ses = a.session || {};
       // The last login of this profile failed: say so and why, even if the shared SSO session is still alive.
-      if (a.login && a.login.status === "failed" && a.login.message) return `<span class="state bad"><i></i>Login failed</span><br><small class="muted">${esc(a.login.message)}</small>`;
+      if (a.login && a.login.status === "failed" && a.login.message) return `<span class="state bad"><i></i>Login failed</span><br><small class="muted">${a.login.at ? `[${esc(when(a.login.at))}] ` : ""}${esc(a.login.message)}</small>`;
       if (ses.state === "expired") return `<span class="state warn" title="The sign-in ended ${esc(when(ses.expires_at))}"><i></i>Expired</span>`;
       if (ses.state === "valid") return `<span class="state ${ses.seconds_left < 1800 ? "warn" : "ok"}" title="Valid until ${esc(when(ses.expires_at))}"><i></i>Signed in · ${esc(timeLeft(ses.seconds_left))} left</span>`;
       if (a.login && a.login.status === "failed") return `<span class="state bad" title="${esc(a.login.message || "")}"><i></i>Login failed</span>`;
@@ -1091,7 +1091,7 @@
       ${ended ? `<section class="card"><div class="card-head"><h2>Last sync</h2><span class="chip ${s.phase === "done" ? "ok" : s.phase === "stopped" ? "warn" : "bad"}">${esc(PHASES[s.phase])}</span></div>
         ${(s.earlier || []).map(e => `<p style="margin:0">${esc(e.message || "")}${e.run ? ` <a href="#/changes/run?run=${encodeURIComponent(e.run)}">Its changes</a>` : ""}</p>`).join("")}
         ${s.follow_up ? `<p class="muted" style="margin:0;font-size:13px">Then the types AWS lists that aws_commands.json lacked were added and downloaded:</p>` : ""}
-        <p style="margin:0">${esc(s.message || (s.phase === "done" ? "Finished." : ""))}</p>
+        <p style="margin:0">${s.finished ? `<span class="mono muted">[${esc(when(s.finished))}]</span> ` : ""}${esc(s.message || (s.phase === "done" ? "Finished." : ""))}</p>
         <p class="muted" style="margin:0;font-size:13px">${s.finished ? `Ended ${esc(when(s.finished))}` : ""}${(s.not_ready || []).length ? ` · could not sign in: ${esc(s.not_ready.join(", "))}` : ""}${s.phase === "stopped" ? " · the database is caught up on the next sync" : ""}</p>
         ${s.run && s.phase !== "failed" ? `<div class="actions"><a class="button" href="#/changes/run?run=${encodeURIComponent(s.run)}">See its changes</a><a class="button" href="#/">Accounts</a></div>` : ""}
       </section>` : ""}
@@ -1119,7 +1119,34 @@
         <p id="sync-error" class="error" hidden></p>
         <div class="actions"><button class="button primary" type="submit" id="start-sync">Start sync</button>
           <span class="muted" id="sync-estimate" style="align-self:center"></span></div>
-      </form>`}`;
+      </form>`}
+      <section class="card flush" id="sync-history"><div class="card-head pad"><h2>Sync history</h2><span class="muted">newest first</span></div><p class="muted pad" style="margin:0">Loading…</p></section>`;
+  }
+
+  // Every past sync: when, how it ended, the accounts that synced (and what changed), the ones that did not, and why.
+  async function showHistory() {
+    const box = $("#sync-history");
+    if (!box) return;
+    try {
+      const {history} = await get("/sync/history");
+      const state = h => h.phase === "failed" ? ["bad", "Failed"] : h.phase === "ended" ? ["bad", "Ended early"] : h.stopped || h.phase === "stopped" ? ["warn", "Stopped"] : ["ok", "Done"];
+      box.innerHTML = `<div class="card-head pad"><h2>Sync history</h2><span class="muted">${plural(history.length, "sync")}, newest first</span></div>` + (history.length ? history.map(h => {
+        const [cls, label] = state(h), t = h.totals || {}, bad = h.accounts.filter(a => a.error || a.errors.length);
+        return `<details class="pad" style="border-top:1px solid var(--line, #e5e5e5)"><summary style="cursor:pointer;padding:8px 0">
+          <span class="chip ${cls}">${label}</span> <strong class="num">${esc(when(h.finished || h.started))}</strong>
+          <span class="muted"> · ${plural(h.accounts.length, "account")} synced${h.not_ready.length ? `, ${h.not_ready.length} could not sign in` : ""}${bad.length ? `, ${bad.length} with errors` : ""}${h.seconds != null ? ` · ${esc(clock(h.seconds))}` : ""}${t.resources != null ? ` · ${number(t.resources)} resources, +${number(t.added)} ~${number(t.modified)} −${number(t.removed)}` : ""}</span></summary>
+          ${h.message ? `<p style="margin:4px 0"><span class="mono muted">[${esc(when(h.finished))}]</span> ${esc(h.message)}</p>` : ""}
+          ${h.not_ready.length ? `<p class="error" style="margin:4px 0">${h.not_ready.map(n => `<span class="mono">[${esc(when(n.at || h.finished))}]</span> ${esc(n.profile)}${n.error ? `: ${esc(n.error)}` : ""}`).join("<br>")}</p>` : ""}
+          ${h.accounts.length ? `<div class="table-box"><table><thead><tr><th>Account</th><th>Resources</th><th>Added</th><th>Modified</th><th>Removed</th><th>Took</th><th>Result</th></tr></thead><tbody>
+            ${h.accounts.map(a => `<tr><td><a href="#/accounts/${encodeURIComponent(a.profile)}">${esc(a.profile)}</a><br><span class="mono muted">${esc(a.account_id || "")}</span></td>
+              <td class="num">${a.resources != null ? number(a.resources) : "—"}</td><td class="num">${number(a.added)}</td><td class="num">${number(a.modified)}</td><td class="num">${number(a.removed)}</td>
+              <td class="num">${a.seconds != null ? esc(clock(a.seconds)) : "—"}</td>
+              <td>${a.error ? `<span class="error"><span class="mono">[${esc(when(h.finished))}]</span> ${esc(a.error)}</span>` : a.stopped ? "Stopped" : a.errors.length ? `<span class="error"><span class="mono">[${esc(when(h.finished))}]</span> ${esc(a.errors.join(" · "))}</span>` : "Synced"}${a.no_permission ? `<br><small class="muted">${plural(a.no_permission, "type")} without permission</small>` : ""}${a.timeout ? `<br><small class="muted">${plural(a.timeout, "type")} timed out</small>` : ""}</td></tr>`).join("")}
+            </tbody></table></div>` : ""}</details>`;
+      }).join("") : `<p class="muted pad" style="margin:0">No sync has run yet.</p>`);
+    } catch (error) {
+      box.innerHTML = `<div class="card-head pad"><h2>Sync history</h2></div><p class="error pad">${esc(error.message)}</p>`;
+    }
   }
 
   async function syncPage(params) {
@@ -1128,6 +1155,7 @@
     if (!data.running) {
       view.innerHTML = idle(data, params);
       wireStart(data);
+      showHistory();
       return;
     }
     view.innerHTML = running(data);

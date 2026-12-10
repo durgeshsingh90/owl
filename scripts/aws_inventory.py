@@ -331,7 +331,7 @@ class Aws:
         with self.gate:
             if self.stop and self.stop.is_set():
                 raise Stopped()
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
             with CALLS_LOCK:
                 CALLS.add(p)
             try:
@@ -1903,11 +1903,14 @@ def check_accounts(settings, commands, accounts, profiles, unresolved):
     account with a problem; returns (results, the profiles that can sign in, one per account)."""
     start = worker_limits(settings)[0]
     gate = Gate(start)
-    print(f"Checking sign-in for {len(profiles)} account(s)...", end=" ", flush=True)
+    stamp = lambda: dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{stamp()}] Checking sign-in for {len(profiles)} account(s)...", end=" ", flush=True)
+    # A sign-in check that gets no answer must fail soon and say so, not hold the whole sync for the 5 minutes of a list call.
+    quick = {**settings, "call_timeout": min(settings["call_timeout"], 60), "timeout_retries": min(settings["timeout_retries"], 1)}
     pool = cf.ThreadPoolExecutor(start)
     conns = {}
     try:
-        futures = {pool.submit(connectivity, Aws(p, settings, gate), commands, settings["global_region"]): p for p in profiles}
+        futures = {pool.submit(connectivity, Aws(p, quick, gate), commands, settings["global_region"]): p for p in profiles}
         for i, f in enumerate(cf.as_completed(futures), 1):
             conns[futures[f]] = f.result()
     finally:
@@ -1931,7 +1934,7 @@ def check_accounts(settings, commands, accounts, profiles, unresolved):
     print(f"{len(ready)} OK" + (f", {len(rows) - len(ready)} not ready:" if len(rows) > len(ready) else
                                 (":" if problems else ".")))
     for status, account, profile, note in sorted(problems, key=lambda r: (r[0], r[1])):
-        print(f"  {status:10} {account:14} {profile:40} {note[:90]}")
+        print(f"  [{stamp()}] {status:10} {account:14} {profile:40} {note[:500]}")
     return conns, ready
 
 

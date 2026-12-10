@@ -349,6 +349,30 @@ class AwsInventoryTests(unittest.TestCase):
             self.assertIn("AWS Inventory", page.text)
 
 
+class SyncHistoryTests(unittest.TestCase):
+    def test_history_lists_syncs_with_accounts_and_failures(self):
+        import json as _json
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from main import app
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "_runs"
+            (runs / "20261210T100000").mkdir(parents=True)
+            (runs / "20261210T100000" / "summary.json").write_text(_json.dumps({
+                "run": "20261210T100000", "started": "2026-12-10T10:00:00Z", "finished": "2026-12-10T10:05:00Z", "seconds": 300,
+                "totals": {"resources": 9, "added": 2, "modified": 1, "removed": 0},
+                "accounts": {"a-dev": {"account_id": "1", "resources": 9, "added": 2, "modified": 1, "removed": 0, "seconds": 12, "errors": []}},
+                "not_ready": {"b-prod": {"status": "error", "message": "token expired", "checked_at": "2026-12-10T10:00:05Z"}}}))
+            (runs / "history.jsonl").write_text(_json.dumps({"started": "2026-12-10T11:00:00Z", "finished": "2026-12-10T11:00:30Z",
+                "phase": "failed", "message": "No account could sign in", "run": None, "not_ready": ["a-dev"]}) + "\n")
+            with patch.dict(os.environ, {"OWL_AWS_INVENTORY_DIR": tmp}), TestClient(app) as client:
+                h = client.get("/api/aws-inventory/sync/history").json()["history"]
+        self.assertEqual([x["finished"] for x in h], ["2026-12-10T11:00:30Z", "2026-12-10T10:05:00Z"])
+        self.assertEqual(h[0]["phase"], "failed")
+        self.assertEqual(h[1]["accounts"][0]["profile"], "a-dev")
+        self.assertEqual(h[1]["not_ready"][0]["error"], "token expired")
+
+
 class SyncOutputTests(unittest.TestCase):
     def test_the_output_is_the_whole_console_log(self):
         from app.api.aws_inventory import tail

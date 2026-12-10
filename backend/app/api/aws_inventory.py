@@ -502,12 +502,76 @@ def windows_alive(pid):
 def sync_status():
     status = read_json(status_path(), {}) or {}
     running = status.get("phase") in RUNNING and alive(status.get("pid"))
+    if not running:
+        remember_ending(status if status.get("phase") not in RUNNING else
+                        {**status, "phase": "ended", "message": status.get("message") or "The sync ended without saying how."})
     if status.get("phase") in RUNNING and not running:
         status = {**status, "phase": "ended",
                   "message": "The sync ended without saying how: it was closed or crashed. See its output below."}
     if running and STOP_ASKED.get(status.get("pid")):
         status = {**status, "stop_requested": STOP_ASKED[status["pid"]]}
     return {"running": running, "status": status}
+
+
+def remember_ending(status):
+    """Every sync that ended is kept in _runs/history.jsonl with its time, also the ones that failed before
+    they had a summary (no account could sign in, a crash)."""
+    if status.get("phase") not in ("done", "stopped", "failed", "ended"):
+        return
+    key = [status.get("started") or "", status.get("phase")]
+    path = folder() / "_runs" / "history.jsonl"
+    try:
+        known = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        known = []
+    if any([k.get("started") or "", k.get("phase")] == key for k in known):
+        return
+    entry = {"started": status.get("started"), "finished": status.get("finished") or status.get("updated") or now_iso(),
+             "phase": status.get("phase"), "message": status.get("message") or "", "run": status.get("run"),
+             "not_ready": status.get("not_ready") or []}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+@router.get("/sync/history")
+def sync_history(limit: int = Query(40, ge=1, le=200)):
+    """Past syncs, newest first: when, how it ended, which accounts synced (with what changed) and which did not."""
+    base = folder() / "_runs"
+    events = {}
+    try:
+        for line in (base / "history.jsonl").read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                e = json.loads(line)
+                events[e.get("run") or e.get("started")] = e
+    except (OSError, ValueError):
+        pass
+    out = []
+    folders = sorted((d for d in base.iterdir() if (d / "summary.json").exists()), reverse=True)[:limit] if base.exists() else []
+    for d in folders:
+        sm = read_json(d / "summary.json", {}) or {}
+        accounts = []
+        for profile, r in sorted((sm.get("accounts") or {}).items()):
+            errors = [f"{e.get('scope', '')}: {e.get('message') or e.get('code') or ''}".strip(": ") for e in (r.get("errors") or [])][:5]
+            accounts.append({"profile": profile, "account_id": r.get("account_id"), "resources": r.get("resources"),
+                             "added": r.get("added", 0), "modified": r.get("modified", 0), "removed": r.get("removed", 0),
+                             "seconds": r.get("seconds"), "stopped": bool(r.get("stopped")), "error": r.get("error") or "",
+                             "errors": errors, "no_permission": len(r.get("no_permission") or []), "timeout": len(r.get("timeout") or [])})
+        not_ready = [{"profile": p, "error": (c or {}).get("message") or (c or {}).get("error") or "",
+                      "at": (c or {}).get("checked_at")} for p, c in sorted((sm.get("not_ready") or {}).items())]
+        ev = events.pop(d.name, {})
+        out.append({"run": d.name, "started": sm.get("started"), "finished": sm.get("finished"), "seconds": sm.get("seconds"),
+                    "stopped": bool(sm.get("stopped")), "phase": ev.get("phase") or ("stopped" if sm.get("stopped") else "done"),
+                    "message": ev.get("message") or "", "totals": sm.get("totals") or {}, "accounts": accounts, "not_ready": not_ready})
+    for e in events.values():  # syncs that ended without a summary
+        out.append({"run": e.get("run") or "", "started": e.get("started"), "finished": e.get("finished"), "seconds": None,
+                    "stopped": e.get("phase") == "stopped", "phase": e.get("phase"), "message": e.get("message") or "",
+                    "totals": {}, "accounts": [], "not_ready": [{"profile": p, "error": "", "at": e.get("finished")} for p in e.get("not_ready") or []]})
+    out.sort(key=lambda r: r.get("finished") or r.get("started") or "", reverse=True)
+    return {"history": out[:limit]}
 
 
 BAR_LINE = re.compile(r"^(?:List|Save|DB)\s+\[[#-]*\]")
