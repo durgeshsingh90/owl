@@ -394,3 +394,33 @@ class DismissLoginTest(HomeScreensTest):
             after = client.get(f"{API}/login").json()
             self.assertEqual((after["state"], after["message"]), ("dismissed", ""))
             self.assertIn("a", after["profiles"])
+
+
+class SessionTimerTest(HomeScreensTest):
+    def test_sign_in_time_and_session_end_are_kept_and_a_new_login_resets_the_time(self):
+        from app import aws_signin as store
+        with TestClient(app):
+            store.record_check("a-dev", True, "", 1000.0 + time.time())
+            first = store.get("a-dev")
+            self.assertTrue(first["signed_at"] and first["expires_at"])
+            time.sleep(0.02)
+            store.record_check("a-dev", True, "", first["expires_at"])  # same session: same sign-in time
+            self.assertEqual(store.get("a-dev")["signed_at"], first["signed_at"])
+            store.record_check("a-dev", True, "", first["expires_at"] + 3600)  # a new login: ends later
+            self.assertGreater(store.get("a-dev")["signed_at"], first["signed_at"])
+            store.record_check("a-dev", False, "expired")
+            self.assertIsNone(store.get("a-dev")["signed_at"])
+
+
+class HistoryCopyTest(unittest.TestCase):
+    def test_a_history_copy_that_fails_does_not_stop_the_scan(self):
+        class Run:
+            settings = {"keep_history": True}
+            id = "r1"
+            out = Path(tempfile.mkdtemp())
+        (Run.out / "111" / "x").mkdir(parents=True)
+        (Run.out / "111" / "x" / "f.json").write_text("{}")
+        with patch("aws_inventory.shutil.copy2", side_effect=OSError("path too long")):
+            inv.archive(Run, {"account_id": "111"}, "x/f.json")  # logged, not raised
+        inv.archive(Run, {"account_id": "111"}, "x/f.json")
+        self.assertTrue((Run.out / "_history" / "r1" / "111" / "x" / "f.json").exists())

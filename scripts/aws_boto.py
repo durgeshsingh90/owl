@@ -290,7 +290,7 @@ def client(profile: str, service: str, region: str | None = None, settings=None)
         found = _clients.get(key)
         if found is not None:
             return found
-    config = Config(connect_timeout=cfg["connect"], read_timeout=cfg["read"], max_pool_connections=40,
+    config = Config(connect_timeout=cfg["connect"], read_timeout=cfg["read"], max_pool_connections=200,
                     retries={"max_attempts": cfg["attempts"], "mode": "adaptive"})
     if creds:
         made = boto3.client(service, region_name=region, verify=cfg["verify"], config=config, aws_access_key_id=creds["key"],

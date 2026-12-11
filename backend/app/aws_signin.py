@@ -11,6 +11,8 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS signin (
     signed_in INTEGER,            -- 1 signed in, 0 not, NULL not checked yet
     error TEXT DEFAULT '',        -- why not, from the last check
     checked_at REAL,              -- when it was checked (epoch seconds)
+    signed_at REAL,               -- when this session was signed in (epoch seconds)
+    expires_at REAL,              -- when this session ends (epoch seconds)
     task_state TEXT,              -- running | done | failed | ended | NULL (no login started)
     task_started TEXT, task_finished TEXT, task_message TEXT DEFAULT ''
 )"""
@@ -23,6 +25,10 @@ def _db():
     db = sqlite3.connect(path, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute(SCHEMA)
+    have = {r["name"] for r in db.execute("PRAGMA table_info(signin)")}
+    for column in ("signed_at", "expires_at"):  # a table made before these existed
+        if column not in have:
+            db.execute(f"ALTER TABLE signin ADD COLUMN {column} REAL")
     return db
 
 
@@ -43,9 +49,22 @@ def _upsert(profile, **fields):
         db.commit()
 
 
-def record_check(profile, ok, error=""):
-    """What a live sts get-caller-identity said, now."""
-    _upsert(profile, signed_in=1 if ok else 0, error="" if ok else (error or ""), checked_at=time.time())
+def record_check(profile, ok, error="", expires_at=None):
+    """What a live sts get-caller-identity said, now. A new session (it was not signed in before, or its end moved later,
+    as after a new login) gets its sign-in time now; the same session keeps the time it first had."""
+    now = time.time()
+    if not ok:
+        _upsert(profile, signed_in=0, error=error or "", checked_at=now, signed_at=None, expires_at=None)
+        return
+    before = get(profile)
+    fields = {"signed_in": 1, "error": "", "checked_at": now}
+    new_session = before.get("signed_in") != 1 or not before.get("signed_at") or (
+        expires_at and before.get("expires_at") and expires_at > before["expires_at"] + 60)
+    if new_session:
+        fields["signed_at"] = now
+    if expires_at:
+        fields["expires_at"] = expires_at
+    _upsert(profile, **fields)
 
 
 def set_task(profile, state, **extra):

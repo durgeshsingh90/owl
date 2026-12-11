@@ -200,7 +200,9 @@ def home():
         elif sg.get("signed_in") == 0 and row.get("enabled", True):
             needs_login = True
         out.append({**row, **m, "signed_in": None if sg.get("signed_in") is None else bool(sg["signed_in"]),
-                    "signin_checked": sg.get("checked_at"), "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
+                    "signin_checked": sg.get("checked_at"),
+                    "signed_at": sg.get("signed_at") if sg.get("signed_in") else None,
+                    "expires_at": sg.get("expires_at") if sg.get("signed_in") else None, "commands": listed, "commands_full_sweep": full, "new": seen_new.get(row["account_id"], 0),
                     "syncing": syncing, "login": lg, "needs_login": needs_login, "session": session_of(profile, lg),
                     "prod": m["env"] == "prod", "family": aws_config.split_name(profile)[0], "is_shared": is_shared(state, profile, row.get("account_id") or "", row.get("alias") or "", members)})
     enabled = [r for r in out if r["enabled"]]
@@ -648,7 +650,14 @@ def signed_in(profile):
     """Asks AWS now and records the answer in the sign-in table (the one source of truth)."""
     ok, why = ask_signed_in(profile)
     try:
-        signin_store.record_check(profile, ok, why)
+        end = None
+        if ok:
+            try:
+                ended = inv.aws_boto().session_ends(profile)
+                end = ended.timestamp() if ended else None
+            except Exception:  # noqa: BLE001
+                end = None
+        signin_store.record_check(profile, ok, why, end)
     except Exception:  # noqa: BLE001 - the table is a cache of the truth; a failure to write it must not break a check
         pass
     return ok, why
@@ -799,9 +808,11 @@ def login_accounts(check: bool = False):
         t = tasks[p]
         if bulk.get(p, {}).get("status") == "logging in" and t.get("state") != "running":
             t = {**t, "state": "running"}  # it is part of a Log in to all that is still going
-        out.append({"profile": p, "name": meta.get("name") or e.get("alias") or p, "account_id": e.get("account_id") or "",
+        out.append({"profile": p, "family": aws_config.split_name(p)[0], "name": meta.get("name") or e.get("alias") or p, "account_id": e.get("account_id") or "",
                     "env": meta.get("env") or "", "signed_in": None if known.get("signed_in") is None else bool(known["signed_in"]),
                     "error": known.get("error") or "", "checked": known.get("checked_at"), "sync": syncing,
+                    "signed_at": known.get("signed_at") if known.get("signed_in") else None,
+                    "expires_at": known.get("expires_at") if known.get("signed_in") else None,
                     "task": {k: t.get(k) for k in ("state", "started", "finished", "message")}})
     return {"accounts": out}
 

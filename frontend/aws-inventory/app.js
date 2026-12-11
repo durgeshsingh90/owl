@@ -84,6 +84,19 @@
   // ------------------------------------------------------------------ shared: environments, times, top search
 
   const ENV_LABEL = {dev: "Dev", stage: "Stage", mtf: "MTF", prod: "Prod"};
+  // A number per account family (1, 2, 3 …) and a letter per environment inside a family with several (1a, 1b …).
+  const ENV_ORDER = ["dev", "test", "stage", "nonprod", "mtf", "prod"];
+  const envRank = a => { const i = ENV_ORDER.indexOf(a.env); return i < 0 ? 99 : i; };
+  function accountIds(rows) {
+    const fam = new Map();
+    rows.forEach(a => fam.set(a.family || a.profile, [...(fam.get(a.family || a.profile) || []), a]));
+    const ids = {};
+    [...fam.keys()].sort((x, y) => x.localeCompare(y)).forEach((k, i) => {
+      const list = fam.get(k).sort((x, y) => envRank(x) - envRank(y) || x.profile.localeCompare(y.profile));
+      list.forEach((a, j) => { ids[a.profile] = list.length > 1 ? `${i + 1}${String.fromCharCode(97 + j % 26)}` : String(i + 1); });
+    });
+    return ids;
+  }
   const envPill = env => `<span class="env env-${esc(env || "none")}">${esc(ENV_LABEL[env] || "No env")}</span>`;
   const isProd = env => env === "prod";
   // "2 h ago" from an ISO time or a run id.
@@ -157,7 +170,7 @@
       if (a.login && a.login.status === "logging in" && a.signed_in !== true) return `<span class="state run"><i></i>Logging in…</span>`;
       const ses = a.session || {};
       // The sign-in table (a live check) is the truth for everyone: this column, the side bar and the sync steps.
-      if (a.signed_in === true) return `<span class="state ok" title="Checked ${esc(when(a.signin_checked * 1000))}"><i></i>Signed in</span>`;
+      if (a.signed_in === true) return `<span class="state ok" title="Checked ${esc(when(a.signin_checked * 1000))}"><i></i>Signed in</span>${a.expires_at ? ` <small class="muted" title="${a.signed_at ? `Signed in ${esc(when(a.signed_at * 1000))}` : ""}">· <b class="left" data-end="${a.expires_at}">${left(a.expires_at)}</b> left</small>` : ""}`;
       if (a.signed_in === false && !(a.login && a.login.status === "failed")) return `<span class="state warn" title="Checked ${esc(when(a.signin_checked * 1000))}"><i></i>Not signed in</span>`;
       // The last login of this profile failed: say so and why, even if the shared SSO session is still alive.
       if (a.login && a.login.status === "failed" && a.login.message) return `<span class="state bad"><i></i>Login failed</span><br><small class="muted">${a.login.at ? `[${esc(when(a.login.at))}] ` : ""}${esc(a.login.message)}</small>`;
@@ -168,6 +181,46 @@
       if (a.login && a.login.status === "ok") return `<span class="state ok"><i></i>Logged in ${esc(when(a.login.at).split(", ").pop())}</span>`;
       return a.status === "ok" ? `<span class="state ok"><i></i>Signed in</span>` : `<span class="muted">—</span>`;
     };
+    const IDS = accountIds(rows);
+    const cardHtml = a => {
+          const ch = a.changes || {}, added = ch.added || 0, modified = ch.modified || 0, removed = ch.removed || 0;
+          const types = a.top_types || [], more = (a.type_count || 0) - types.length;
+          const syncingNow = a.syncing && a.syncing.total;
+          const nice = t => String(t).replace(/^AWS::/, "").replace(/::/g, " · ");
+          return `<article class="acct-card${a.enabled ? "" : " off"}">
+          <header class="ac-head">
+            <div class="ac-title"><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong><span class="acct-id">${esc(IDS[a.profile] || "")}</span> ${esc(a.name || a.alias || a.profile)}</strong>
+              <span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number read on first login")}</span></a></div>
+            <div class="ac-tags">${a.is_shared ? `<span class="chip plain">shared</span>` : ""}${a.enabled ? "" : `<span class="chip plain">left out</span>`}
+              <label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
+              ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+          </header>
+          <div class="ac-state"><span>${loginCell(a)}</span><span>${status(a)}</span>
+            ${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : ""}</div>
+          <dl class="ac-stats">
+            <div><dt>Resources</dt><dd class="num">${number(a.resources)}</dd><small>${a.type_count ? plural(a.type_count, "type") : "none yet"}</small></div>
+            <div><dt>Regions</dt><dd class="num">${number(a.regions_with_resources || (a.regions || []).length)}</dd><small title="${esc((a.regions || []).join(", "))}">${esc((a.regions || []).slice(0, 2).join(", ") || "—")}${(a.regions || []).length > 2 ? ` +${(a.regions || []).length - 2}` : ""}</small></div>
+            <div><dt>Last sync</dt><dd class="num small">${esc(when(a.last_sync))}</dd><small>${esc(ago(a.last_sync))}${a.last_seconds ? ` · took ${esc(longDuration(a.last_seconds))}` : ""}</small></div>
+            <div><dt>Avg sync</dt><dd class="num">${esc(longDuration(a.average_seconds))}</dd><small title="${number(a.commands_full_sweep)} on a full sweep">${number(a.commands)} commands</small></div>
+            <div><dt>Last changes</dt><dd class="num">${added || modified || removed ? `<span class="up">+${number(added)}</span> <span>~${number(modified)}</span> <span class="down">−${number(removed)}</span>` : "—"}</dd><small>${added || modified || removed ? "in the last sync" : "nothing changed"}</small></div>
+            <div><dt>No permission</dt><dd class="num${a.no_permission ? " warn-text" : ""}">${number(a.no_permission)}</dd><small>${a.no_permission ? (a.retry ? "retry flagged" : "types skipped") : "all allowed"}</small></div>
+          </dl>
+          ${types.length ? `<div class="ac-types">${types.map(t => `<span class="chip plain" title="${esc(t.type)}">${esc(nice(t.type))} <b>${number(t.count)}</b></span>`).join("")}${more > 0 ? `<span class="muted">+${number(more)} more types</span>` : ""}</div>` : ""}
+          ${syncingNow ? `<div class="ac-progress" title="Commands run"><span style="width:${Math.min(100, Math.round(100 * a.syncing.done / a.syncing.total))}%"></span></div><small class="muted">Syncing now · ${number(a.syncing.done)} / ${number(a.syncing.total)} commands</small>` : ""}
+          <footer class="ac-foot"><a class="button small" href="#/accounts/${encodeURIComponent(a.profile)}">Details</a>
+            <button class="button small primary" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></footer>
+        </article>`; ; };
+    const groups = new Map();
+    shown.forEach(a => groups.set(a.family || a.profile, [...(groups.get(a.family || a.profile) || []), a]));
+    const multi = [...groups.entries()].filter(([, l]) => l.length > 1).sort((x, y) => x[0].localeCompare(y[0]));
+    const singles = [...groups.values()].filter(l => l.length === 1).map(l => l[0]).sort((x, y) => (x.name || x.profile).localeCompare(y.name || y.profile));
+    const groupsHtml = () => multi.map(([family, list]) => {
+      list.sort((x, y) => envRank(x) - envRank(y) || (x.profile).localeCompare(y.profile));
+      const total = list.reduce((n, a) => n + (a.resources || 0), 0);
+      return `<section class="acct-family"><div class="family-head"><h3>${esc(family)}</h3><span class="muted">${plural(list.length, "environment")} · ${number(total)} resources</span>
+        <span class="family-envs">${list.map(a => `<span class="env-pill env-${esc(a.env || "none")}">${esc(ENV_LABEL[a.env] || a.env || "No env")}</span>`).join("")}</span></div>
+        <div class="acct-grid">${list.map(cardHtml).join("")}</div></section>`;
+    }).join("") + (singles.length ? `<section class="acct-family"><div class="family-head"><h3>Single accounts</h3><span class="muted">${plural(singles.length, "account")} with no other environment</span></div><div class="acct-grid">${singles.map(cardHtml).join("")}</div></section>` : "");
     view.innerHTML = `
       ${topSearch()}
       <header class="head"><div><h1>Accounts</h1>
@@ -203,34 +256,7 @@
         <div class="card-head pad"><h2>All accounts</h2>
           <div class="segmented" role="group" aria-label="Show">${[["all", `All ${number(rows.length)}`], ["prod", `Prod ${number(t.prod)}`], ["nonprod", `Non-prod ${number(t.nonprod)}`], ["shared", `Shared ${number(rows.filter(a => a.is_shared).length)}`]].map(([k, l]) =>
             `<button type="button" data-filter="${k}" aria-pressed="${homeFilter === k}">${l}</button>`).join("")}</div></div>
-        ${rows.length ? `<div class="acct-grid">${shown.map(a => {
-          const ch = a.changes || {}, added = ch.added || 0, modified = ch.modified || 0, removed = ch.removed || 0;
-          const types = a.top_types || [], more = (a.type_count || 0) - types.length;
-          const syncingNow = a.syncing && a.syncing.total;
-          const nice = t => String(t).replace(/^AWS::/, "").replace(/::/g, " · ");
-          return `<article class="acct-card${a.enabled ? "" : " off"}">
-          <header class="ac-head">
-            <div class="ac-title"><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong>
-              <span class="mono muted">${esc(a.name || a.alias ? `${a.profile} · ` : "")}${esc(a.account_id || "number read on first login")}</span></a></div>
-            <div class="ac-tags">${a.is_shared ? `<span class="chip plain">shared</span>` : ""}${a.enabled ? "" : `<span class="chip plain">left out</span>`}
-              <label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
-              ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
-          </header>
-          <div class="ac-state"><span>${loginCell(a)}</span><span>${status(a)}</span>
-            ${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : ""}</div>
-          <dl class="ac-stats">
-            <div><dt>Resources</dt><dd class="num">${number(a.resources)}</dd><small>${a.type_count ? plural(a.type_count, "type") : "none yet"}</small></div>
-            <div><dt>Regions</dt><dd class="num">${number(a.regions_with_resources || (a.regions || []).length)}</dd><small title="${esc((a.regions || []).join(", "))}">${esc((a.regions || []).slice(0, 2).join(", ") || "—")}${(a.regions || []).length > 2 ? ` +${(a.regions || []).length - 2}` : ""}</small></div>
-            <div><dt>Last sync</dt><dd class="num small">${esc(when(a.last_sync))}</dd><small>${esc(ago(a.last_sync))}${a.last_seconds ? ` · took ${esc(longDuration(a.last_seconds))}` : ""}</small></div>
-            <div><dt>Avg sync</dt><dd class="num">${esc(longDuration(a.average_seconds))}</dd><small title="${number(a.commands_full_sweep)} on a full sweep">${number(a.commands)} commands</small></div>
-            <div><dt>Last changes</dt><dd class="num">${added || modified || removed ? `<span class="up">+${number(added)}</span> <span>~${number(modified)}</span> <span class="down">−${number(removed)}</span>` : "—"}</dd><small>${added || modified || removed ? "in the last sync" : "nothing changed"}</small></div>
-            <div><dt>No permission</dt><dd class="num${a.no_permission ? " warn-text" : ""}">${number(a.no_permission)}</dd><small>${a.no_permission ? (a.retry ? "retry flagged" : "types skipped") : "all allowed"}</small></div>
-          </dl>
-          ${types.length ? `<div class="ac-types">${types.map(t => `<span class="chip plain" title="${esc(t.type)}">${esc(nice(t.type))} <b>${number(t.count)}</b></span>`).join("")}${more > 0 ? `<span class="muted">+${number(more)} more types</span>` : ""}</div>` : ""}
-          ${syncingNow ? `<div class="ac-progress" title="Commands run"><span style="width:${Math.min(100, Math.round(100 * a.syncing.done / a.syncing.total))}%"></span></div><small class="muted">Syncing now · ${number(a.syncing.done)} / ${number(a.syncing.total)} commands</small>` : ""}
-          <footer class="ac-foot"><a class="button small" href="#/accounts/${encodeURIComponent(a.profile)}">Details</a>
-            <button class="button small primary" type="button" data-sync="${esc(a.profile)}"${sync.running ? " disabled" : ""}>Sync</button></footer>
-        </article>`; }).join("")}</div>` : `<div class="empty"><strong>No accounts yet.</strong><span>Add the AWS CLI profile of each account you maintain.</span></div>`}
+        ${rows.length ? groupsHtml() : `<div class="empty"><strong>No accounts yet.</strong><span>Add the AWS CLI profile of each account you maintain.</span></div>`}
       </section>`;
     wireTopSearch();
     const box = $("#home-message");
@@ -2000,17 +2026,35 @@
   const signins = document.getElementById("signins");
   let signinRows = [], signinTimer = null, signinChecked = 0;
 
+  const pad = n => String(n).padStart(2, "0");
+  function left(end) {
+    const t = Math.max(0, Math.floor(end - Date.now() / 1000));
+    return `${pad(Math.floor(t / 3600))}:${pad(Math.floor(t % 3600 / 60))}:${pad(t % 60)}`;
+  }
+  const hms = at => { const d = new Date(at * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+  // every timer on the page ticks each second, from the end time the server knows
+  setInterval(() => {
+    document.querySelectorAll(".left[data-end]").forEach(el => {
+      const end = Number(el.dataset.end), t = end - Date.now() / 1000;
+      el.textContent = left(end);
+      el.classList.toggle("soon", t < 900);
+      el.classList.toggle("over", t <= 0);
+    });
+    const top = document.getElementById("tb-left");
+    if (top) { const ends = signinRows.filter(a => a.signed_in === true && a.expires_at).map(a => a.expires_at); if (ends.length) top.textContent = left(Math.min(...ends)); }
+  }, 1000);
+
   function signinHtml() {
-    const rows = signinRows, ok = rows.filter(a => a.signed_in === true).length, running = rows.filter(a => a.task && a.task.state === "running").length;
+    const rows = signinRows, ids = accountIds(rows), ok = rows.filter(a => a.signed_in === true).length, running = rows.filter(a => a.task && a.task.state === "running").length;
     return `<div class="si-head"><h2>Accounts</h2><button class="button small" type="button" id="si-refresh">Check all</button></div>
       <p class="si-sum">${rows.length ? `${ok} of ${rows.length} signed in${running ? ` · ${running} signing in` : ""}` : "No accounts yet."}</p>
       ${rows.map(a => {
         const t = a.task || {}, busy = t.state === "running";
         const state = busy ? ["run", "Signing in…"] : a.signed_in === true ? ["ok", "Signed in"] : a.signed_in === false ? ["bad", "Not signed in"] : ["", "Checking…"];
         const err = !busy && (t.state === "failed" || t.state === "ended") && t.message ? `[${when(t.finished)}] ${t.message}` : (!busy && a.signed_in === false && a.error ? `[${when(a.checked * 1000)}] ${a.error}` : "");
-        return `<div class="si-row"><div class="si-main"><span class="si-name" title="${esc(a.profile)}">${esc(a.name)}</span>
+        return `<div class="si-row"><div class="si-main"><span class="si-name" title="${esc(a.profile)}"><span class="acct-id">${esc(ids[a.profile] || "")}</span> ${esc(a.name)}</span>
           <span class="si-num mono">${esc(a.account_id || "number not known yet")}</span>
-          <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
+          <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.signed_in === true && a.expires_at ? `<span class="si-time" title="Signed in ${esc(when(a.signed_at * 1000))}">Time left <b class="left" data-end="${a.expires_at}">${left(a.expires_at)}</b>${a.signed_at ? ` · in at ${esc(hms(a.signed_at))}` : ""}</span>` : ""}${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
           <button class="button small${a.signed_in === true ? "" : " primary"}" type="button" data-signin="${esc(a.profile)}"${busy ? " disabled" : ""}>${busy ? "…" : a.signed_in === true ? "Again" : "Sign in"}</button></div>`;
       }).join("")}`;
   }
@@ -2023,8 +2067,10 @@
     signins.innerHTML = signinHtml();
     const top = $("#topbar"), inN = signinRows.filter(a => a.signed_in === true).length, outN = signinRows.filter(a => a.signed_in === false).length;
     const goingN = signinRows.filter(a => a.task && a.task.state === "running").length;
+    const timed = signinRows.filter(a => a.signed_in === true && a.expires_at).sort((x, y) => x.expires_at - y.expires_at);
+    const soonest = timed.length ? timed[0].expires_at : 0, soonestName = timed.length ? timed[0].name : "";
     top.hidden = !signinRows.length;
-    top.innerHTML = `<span class="tb tb-ok"><i></i>${inN} signed in</span><span class="tb-sep">·</span><span class="tb tb-bad"><i></i>${outN} not signed in</span>${goingN ? `<span class="tb-sep">·</span><span class="tb tb-run"><i></i>${goingN} signing in</span>` : ""}`;
+    top.innerHTML = `<span class="tb tb-ok"><i></i>${inN} signed in${soonest ? ` <span class="tb-left" title="Time until the first session ends (${esc(soonestName)})">· first ends in <b id="tb-left">${left(soonest)}</b></span>` : ""}</span><span class="tb-sep">·</span><span class="tb tb-bad"><i></i>${outN} not signed in</span>${goingN ? `<span class="tb-sep">·</span><span class="tb tb-run"><i></i>${goingN} signing in</span>` : ""}`;
     $("#si-refresh").addEventListener("click", () => { signinChecked = 0; signinLoad(true); });
     signins.querySelectorAll("[data-signin]").forEach(b => b.addEventListener("click", async () => {
       b.disabled = true;

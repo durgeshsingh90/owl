@@ -96,11 +96,11 @@ DEFAULT_SETTINGS = {
     # Accounts synced at once. "auto": at least 4, and one more whenever the aws workers
     # have room; a number keeps it fixed.
     "account_workers": "auto",
-    "region_workers": 4,
-    "type_workers": 6,
-    "detail_workers": 4,
-    # aws processes running at once, across all accounts and regions. "auto" starts at 2 per
-    # CPU core and adds or removes workers every few seconds by how busy this computer is;
+    "region_workers": 6,
+    "type_workers": 8,
+    "detail_workers": 6,
+    # aws calls running at once, across all accounts and regions. "auto" starts at 8 per
+    # CPU core and adds or removes workers every few seconds by how busy this computer is, up to 32 per core;
     # a number keeps it fixed.
     "max_parallel_calls": "auto",
     "connect_timeout": 15,
@@ -329,11 +329,13 @@ def worker_limits(settings):
         memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     except (AttributeError, ValueError, OSError):
         memory = None
-    highest = cores * 8
+    # boto3 calls are threads, not processes (a few MB each, mostly waiting for AWS), so the ceiling is high and the
+    # tuner raises the number while the computer has room and there are tasks waiting.
+    highest = max(cores * 32, 128)
     if memory:
-        highest = min(highest, memory // (150 * 2 ** 20))  # about 150 MB per aws process
-    highest = max(4, min(highest, 160))
-    return min(cores * 2, highest), 4, highest, True
+        highest = min(highest, memory // (40 * 2 ** 20))  # about 40 MB per call in flight, with the data it parses
+    highest = max(4, min(highest, 512))
+    return min(cores * 8, highest), 4, highest, True
 
 
 class Tuner:
@@ -372,7 +374,7 @@ class Tuner:
             if cpu > 0.9 or (memory or 0) > 0.9:
                 limit = max(self.lowest, int(limit * 0.8))
             elif cpu < 0.7 and (memory or 0) < 0.8 and self.gate.active >= limit - 1:
-                limit = min(self.highest, limit + max(2, self.cores // 2))
+                limit = min(self.highest, limit + max(4, limit // 4))  # grow by a quarter each check
             if limit != self.gate.limit:
                 log.debug("workers: %d -> %d (cpu %.0f%%)", self.gate.limit, limit, cpu * 100)
                 self.gate.set_limit(limit)
@@ -1248,14 +1250,38 @@ def save_scope(run, account, label, manifest, manifest_path, done, errors, denia
     return changes, errors, counts
 
 
+def long_path(path):
+    """Windows stops at 260 characters unless the path has the long-path prefix; the history folder adds the run id and
+    account number in front of an already long resource file name."""
+    if os.name != "nt":
+        return str(path)
+    full = os.path.abspath(str(path))
+    return full if full.startswith("\\\\?\\") else "\\\\?\\" + full
+
+
 def archive(run, account, rel):
+    """Keeps the old copy of a changed or removed resource in _history. It is a convenience: a copy that fails (a path
+    too long for Windows, a file another program holds, the file already gone) is logged and skipped, and never stops
+    the scan of the region."""
     if not run.settings["keep_history"]:
         return
     src = run.out / account["account_id"] / rel
-    if src.exists():
-        dst = run.out / "_history" / run.id / account["account_id"] / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+    dst = run.out / "_history" / run.id / account["account_id"] / rel
+    try:
+        if not os.path.exists(long_path(src)):
+            return
+        os.makedirs(long_path(dst.parent), exist_ok=True)
+        shutil.copy2(long_path(src), long_path(dst))
+    except OSError as e:
+        with ARCHIVE_LOCK:
+            ARCHIVE_FAILS[0] += 1
+            first = ARCHIVE_FAILS[0] <= 3
+        if first:
+            print(f"{time.strftime('%H:%M:%S')} WARNING history copy skipped for {rel}: {e}", flush=True)
+
+
+ARCHIVE_FAILS = [0]
+ARCHIVE_LOCK = threading.Lock()
 
 
 def connectivity(aws, commands, region):
