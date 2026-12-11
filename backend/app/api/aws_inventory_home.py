@@ -799,6 +799,7 @@ def login_accounts(check: bool = False):
         meta = state["accounts"].get(p) or {}
         known = rows.get(p) or {}
         syncing = None
+        last_done = (inv.read_json(inv.folder() / str(e.get("account_id") or "-") / "_account.json", {}) or {}).get("last_sync") or ""
         if sync["running"]:
             if p in current:
                 syncing = {"state": "syncing", "done": current[p].get("done"), "total": current[p].get("total"), "seconds": current[p].get("seconds")}
@@ -810,7 +811,7 @@ def login_accounts(check: bool = False):
             t = {**t, "state": "running"}  # it is part of a Log in to all that is still going
         out.append({"profile": p, "family": aws_config.split_name(p)[0], "name": meta.get("name") or e.get("alias") or p, "account_id": e.get("account_id") or "",
                     "env": meta.get("env") or "", "signed_in": None if known.get("signed_in") is None else bool(known["signed_in"]),
-                    "error": known.get("error") or "", "checked": known.get("checked_at"), "sync": syncing,
+                    "error": known.get("error") or "", "checked": known.get("checked_at"), "sync": syncing, "last_sync": last_done,
                     "signed_at": known.get("signed_at") if known.get("signed_in") else None,
                     "expires_at": known.get("expires_at") if known.get("signed_in") else None,
                     "task": {k: t.get(k) for k in ("state", "started", "finished", "message")}})

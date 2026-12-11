@@ -195,7 +195,7 @@
               <label class="env-select env-${esc(a.env || "none")}"><span class="sr">Environment of ${esc(a.profile)}</span><select data-env="${esc(a.profile)}" data-name="${esc(a.name || "")}">
               ${a.env ? "" : `<option value="">No env</option>`}${Object.entries(ENV_LABEL).map(([k, v]) => `<option value="${k}"${a.env === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
           </header>
-          <div class="ac-state"><span>${loginCell(a)}</span><span>${status(a)}</span>
+          <div class="ac-state"><span>${loginCell(a)}</span><span class="sync-tick ${a.last_sync ? "yes" : "no"}" title="${a.last_sync ? `Last synced ${esc(when(a.last_sync))}` : "Never synced"}">${a.last_sync ? "✓ Synced" : "✗ Not synced"}</span><span>${status(a)}</span>
             ${a.new ? `<a class="new-tag" href="#/changes?account=${encodeURIComponent(a.account_id)}">New ${number(a.new)}</a>` : ""}</div>
           <dl class="ac-stats">
             <div><dt>Resources</dt><dd class="num">${number(a.resources)}</dd><small>${a.type_count ? plural(a.type_count, "type") : "none yet"}</small></div>
@@ -2054,7 +2054,7 @@
         const err = !busy && (t.state === "failed" || t.state === "ended") && t.message ? `[${when(t.finished)}] ${t.message}` : (!busy && a.signed_in === false && a.error ? `[${when(a.checked * 1000)}] ${a.error}` : "");
         return `<div class="si-row"><div class="si-main"><span class="si-name" title="${esc(a.profile)}"><span class="acct-id">${esc(ids[a.profile] || "")}</span> ${esc(a.name)}</span>
           <span class="si-num mono">${esc(a.account_id || "number not known yet")}</span>
-          <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.signed_in === true && a.expires_at ? `<span class="si-time" title="Signed in ${esc(when(a.signed_at * 1000))}">Time left <b class="left" data-end="${a.expires_at}">${left(a.expires_at)}</b>${a.signed_at ? ` · in at ${esc(hms(a.signed_at))}` : ""}</span>` : ""}${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
+          <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.signed_in === true && a.expires_at ? `<span class="si-time" title="Signed in ${esc(when(a.signed_at * 1000))}">Time left <b class="left" data-end="${a.expires_at}">${left(a.expires_at)}</b>${a.signed_at ? ` · in at ${esc(hms(a.signed_at))}` : ""}</span>` : ""}<span class="si-tick ${a.last_sync ? "yes" : "no"}" title="${a.last_sync ? `Last synced ${esc(when(a.last_sync))}` : "Never synced"}">${a.last_sync ? "✓ Synced" : "✗ Not synced"}${a.last_sync ? ` · ${esc(ago(a.last_sync))}` : ""}</span>${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
           <button class="button small${a.signed_in === true ? "" : " primary"}" type="button" data-signin="${esc(a.profile)}"${busy ? " disabled" : ""}>${busy ? "…" : a.signed_in === true ? "Again" : "Sign in"}</button></div>`;
       }).join("")}`;
   }

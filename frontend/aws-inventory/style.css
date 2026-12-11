@@ -428,3 +428,6 @@ details.manual form{margin-top:12px}
   .topbar{position:fixed;top:0;left:240px;right:300px;height:40px;border-radius:0;border:0;border-bottom:1px solid var(--line,#e5e5e5);box-shadow:none;padding:0 20px;justify-content:flex-start;gap:10px}
 }
 @media (max-width:1100px){.topbar{position:sticky;top:0;right:auto;left:auto;border-radius:0;width:100%;box-sizing:border-box;order:-1;flex:1 0 100%}}
+.si-tick,.sync-tick{font-size:.78rem;font-weight:600}
+.si-tick{display:block;margin-top:2px}
+.si-tick.yes,.sync-tick.yes{color:#16a34a}.si-tick.no,.sync-tick.no{color:var(--muted,#9ca3af)}
