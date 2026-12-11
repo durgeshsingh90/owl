@@ -119,6 +119,16 @@ class SharedLinkTest(unittest.TestCase):
         self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "dev")[0]], ["a"])
         self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "stage")[0]], ["b"])
 
+    def test_prod_shows_only_prod_and_mtf_only_mtf(self):
+        eps = [{"vpc_id": "p", "hints": "mc-prod-vpc"}, {"vpc_id": "m", "hints": "mc-mtf-vpc"}, {"vpc_id": "pm", "hints": "mc-prod-mtf-vpc"},
+               {"vpc_id": "u", "hints": "shared-vpc"}]
+        self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "prod")[0]], ["p"])
+        self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "mtf")[0]], ["m", "pm"])
+        # nothing names prod: the unnamed ones are production's; MTF never borrows them
+        plain = [{"vpc_id": "m", "hints": "mc-mtf-vpc"}, {"vpc_id": "u", "hints": "shared-vpc"}]
+        self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(plain, "prod")[0]], ["u"])
+        self.assertEqual(sharedlink.for_env([{"vpc_id": "u", "hints": "shared-vpc"}], "mtf")[0], [])
+
     def test_vpcs_that_name_no_environment_are_all_shown_with_a_note(self):
         self.assertEqual(sharedlink.env_in("mc-nonprod-vpc"), set())
         eps = [{"hints": "a"}, {"hints": "b"}]

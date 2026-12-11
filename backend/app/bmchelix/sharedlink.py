@@ -105,11 +105,20 @@ def env_in(text):
 
 def for_env(endpoints, env):
     """The endpoint services of an account that belong to one environment: those whose VPC, load balancer or service
-    names and tags name it; else those that name no environment at all. Returns (endpoints, note)."""
-    named = [e for e in endpoints if env in env_in(e.get("hints", ""))]
+    names and tags name it; else those that name no environment at all. Returns (endpoints, note).
+
+    MTF and production share the prod account, so they are kept apart: a service that names mtf is MTF's, never
+    production's (a name with both words is MTF's, the more specific), and services that name no environment are
+    production's only, never MTF's."""
+    def names(e):
+        found = env_in(e.get("hints", ""))
+        return {"mtf"} if "mtf" in found else found  # one that says mtf belongs to mtf, whatever else it says
+    named = [e for e in endpoints if env in names(e)]
     if named:
         return named, ""
-    plain = [e for e in endpoints if not env_in(e.get("hints", ""))]
+    if env == "mtf":
+        return [], "No VPC in this account is named or tagged for mtf."
+    plain = [e for e in endpoints if not names(e)]
     if plain:
         return plain, ("" if len(plain) == 1 else f"{len(plain)} VPCs here name no environment; tag or name them with the environment (dev, stage, mtf, prod).")
     return [], f"No VPC in this account is named or tagged for {ENV_WORDS[env][0]}."
