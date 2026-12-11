@@ -109,6 +109,14 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "dev"}).status_code, 200)
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "zzz"}).status_code, 404)
 
+    def test_a_failed_export_says_why_instead_of_returning_a_file(self):
+        from unittest.mock import patch
+        pid = self.create()["project"]["id"]
+        with patch("app.bmchelix.sharedlink.workbook", side_effect=KeyError("ports")):
+            r = self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "dev"})
+        self.assertEqual(r.status_code, 500)
+        self.assertIn("KeyError", r.json()["detail"])
+
     def test_change_template_summary_and_description_reach_the_change_record(self):
         code = "UC-1"
         uc = next(u for u in self.client.get(f"{API}/catalog").json()["use_cases"] if u["code"] == code)

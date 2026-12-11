@@ -849,6 +849,29 @@
       </section>`;
 
     const links = $("#shared-links");
+    // The export icons fetch the file themselves: a failure shows its reason instead of saving an error page as a file.
+    if (links) links.addEventListener("click", async event => {
+      const dl = event.target.closest("a.icon-link[download]");
+      if (!dl) return;
+      event.preventDefault();
+      if (dl.dataset.busy) return;
+      dl.dataset.busy = "1"; dl.style.opacity = ".5";
+      try {
+        const res = await fetch(dl.href);
+        const type = res.headers.get("content-type") || "";
+        if (!res.ok || !type.includes("spreadsheetml")) {
+          let why = `HTTP ${res.status}`;
+          try { const body = await res.json(); why = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body); } catch (e) { /* not JSON */ }
+          throw new Error(why);
+        }
+        const name = ((res.headers.get("content-disposition") || "").match(/filename="?([^";]+)"?/) || [])[1] || "connectivity.xlsx";
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement("a");
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      } catch (e) { alert(`Could not export: ${e.message}`); }
+      delete dl.dataset.busy; dl.style.opacity = "";
+    });
     if (links) links.addEventListener("click", async event => {
       const el = event.target.closest("[data-copy]");
       if (!el || el.dataset.busy) return;

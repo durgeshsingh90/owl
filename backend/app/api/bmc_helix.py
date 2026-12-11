@@ -718,8 +718,14 @@ def shared_links_export(project_id: int, env: str):
     if not services:
         raise HTTPException(404, "No shared services to export.")
     name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} connectivity").strip() + ".xlsx"
-    return Response(sharedlink.workbook(project, env, services),
-                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    try:
+        book = sharedlink.workbook(project, env, services)
+    except ImportError as error:
+        raise HTTPException(500, "Excel export needs the openpyxl package: in the owl folder run "
+                                 "backend/.venv/bin/pip install openpyxl, then restart OWL.") from error
+    except Exception as error:  # noqa: BLE001 - say what failed instead of saving an error page as a file
+        raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
+    return Response(book, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
