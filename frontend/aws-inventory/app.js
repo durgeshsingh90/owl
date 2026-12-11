@@ -1953,19 +1953,28 @@
     const families = new Map();
     rows.filter(a => a.is_shared).forEach(a => families.set(a.family, [...(families.get(a.family) || []), a]));
     const others = rows.filter(a => !a.is_shared).sort((a, b) => a.profile.localeCompare(b.profile));
-    const envRank = a => ["dev", "stage", "mtf", "prod"].indexOf(a.env);
+    const envRank2 = a => { const i = ENV_ORDER.indexOf(a.env); return i < 0 ? 99 : i; };
+    const ids = accountIds(rows);
+    const envName = a => /[-_.]work$/i.test(a.profile) ? "Work (dev)" : (ENV_LABEL[a.env] || a.env || "—");  // -work is the dev environment
     view.innerHTML = `<header class="head"><div><h1>Shared services</h1>
         <p>AWS accounts that other accounts use: Secure Access (SAS), SPM Edge, Transit Gateway, DNS. Mark an account as shared and it is listed here; accounts with the same name apart from <span class="mono">-nonp</span> / <span class="mono">-prod</span> form one service. BMC Helix projects pick these.</p></div>
         <span id="shared-msg" class="muted" role="status"></span>
         ${others.length ? `<button class="button primary" type="button" id="share-all">Mark all ${others.length} as shared</button>` : ""}</header>
-      ${families.size ? [...families.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([family, list]) => `<section class="card flush">
-        <div class="card-head pad"><h2>${esc(family)}</h2><span class="muted">${plural(list.length, "account")}</span></div>
-        <div class="table-box"><table class="accounts"><thead><tr><th>Account</th><th>Environment</th><th>Number</th><th>Last sync</th><th>Status</th><th><span class="sr">Remove</span></th></tr></thead><tbody>
-        ${list.sort((a, b) => envRank(a) - envRank(b) || a.profile.localeCompare(b.profile)).map(a => `<tr>
-          <td><a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong></a>${a.name || a.alias ? `<br><span class="mono muted">${esc(a.profile)}</span>` : ""}</td>
-          <td><span class="env-pill">${esc(a.env || "—")}</span></td><td class="mono">${esc(a.account_id || "not known yet")}</td>
-          <td class="nowrap"><span class="num">${esc(when(a.last_sync))}</span></td><td>${esc(a.status || "")}</td>
-          <td class="right"><button class="button small" type="button" data-unshare="${esc(a.profile)}">Not shared</button></td></tr>`).join("")}</tbody></table></div></section>`).join("")
+      ${families.size ? [...families.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([family, list]) => {
+        // One box per shared service with all its environments side by side: dev, work, nonp, stage, mtf, prod.
+        list.sort((x, y) => envRank2(x) - envRank2(y) || x.profile.localeCompare(y.profile));
+        const num = (accountIds(rows)[list[0].profile] || "").replace(/[a-z]$/, "");
+        return `<section class="shared-family"><div class="family-head"><span class="acct-id big">${esc(num)}</span><h2>${esc(family)}</h2>
+          <span class="muted">${plural(list.length, "environment")}</span>
+          <span class="family-envs">${list.map(a => `<span class="env-pill env-${esc(a.env || "none")}">${esc(envName(a))}</span>`).join("")}</span></div>
+          <div class="env-cards">${list.map(a => `<article class="env-card env-${esc(a.env || "none")}">
+            <header><span class="acct-id">${esc(ids[a.profile] || "")}</span><span class="env-pill env-${esc(a.env || "none")}">${esc(envName(a))}</span>
+              ${a.last_sync ? `<span class="sync-tick yes" title="Last synced ${esc(when(a.last_sync))}">✓ Synced</span>` : `<span class="sync-tick no">✗ Not synced</span>`}</header>
+            <a class="acct" href="#/accounts/${encodeURIComponent(a.profile)}"><strong>${esc(a.name || a.alias || a.profile)}</strong></a>
+            <span class="mono muted">${esc(a.profile)}</span>
+            <span class="mono">${esc(a.account_id || "number not known yet")}</span>
+            <small class="muted">${a.last_sync ? `Last sync ${esc(when(a.last_sync))}` : "Never synced"}${a.status ? ` · ${esc(a.status)}` : ""}</small>
+            <button class="button small" type="button" data-unshare="${esc(a.profile)}">Not shared</button></article>`).join("")}</div></section>`; }).join("")
         : `<div class="empty"><strong>No shared accounts yet.</strong><span>Mark an account below.</span></div>`}
       <section class="card"><h2>Mark an account as shared</h2>
         ${others.length ? `<form id="share-form" class="form-row" style="align-items:flex-end"><label class="field" style="flex:1">Account<select name="profile">${others.map(a => `<option value="${esc(a.profile)}">${esc(a.name || a.alias || a.profile)}${a.account_id ? ` · ${esc(a.account_id)}` : ""}</option>`).join("")}</select></label>

@@ -432,3 +432,16 @@ details.manual form{margin-top:12px}
 .si-tick{display:block;margin-top:2px}
 .si-tick.yes,.sync-tick.yes{color:#16a34a}.si-tick.no,.sync-tick.no{color:var(--muted,#9ca3af)}
 .si-buttons{display:flex;flex-direction:column;gap:4px}
+
+/* Shared services: one box per service, its environments side by side */
+.shared-family{border:1px solid var(--line-strong);border-radius:16px;overflow:hidden;background:var(--surface)}
+.shared-family .family-head h2{margin:0;font-size:1.1rem}
+.acct-id.big{font-size:.95rem;padding:2px 10px}
+.env-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding:14px}
+.env-card{display:flex;flex-direction:column;gap:5px;border:1px solid var(--line);border-top:4px solid var(--line-strong);border-radius:12px;padding:12px 14px;background:var(--surface)}
+.env-card header{display:flex;align-items:center;gap:8px}
+.env-card header .sync-tick{margin-left:auto}
+.env-card button{align-self:flex-start;margin-top:4px}
+.env-card.env-dev{border-top-color:#16a34a}.env-card.env-stage{border-top-color:#d97706}.env-card.env-mtf{border-top-color:#7c3aed}.env-card.env-prod{border-top-color:#dc2626}
+.env-pill.env-dev{background:#dcfce7}.env-pill.env-stage{background:#fef3c7}.env-pill.env-mtf{background:#ede9fe}.env-pill.env-prod{background:#fee2e2}
+.shared-family+.shared-family{margin-top:16px}
