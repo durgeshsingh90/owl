@@ -832,6 +832,17 @@ def start_single(profile: str):
     return {"ok": True}
 
 
+@router.post("/login/dismiss")
+def dismiss_login():
+    """Clears the "did not finish cleanly" notice of an old Log in to all; the per-account results stay."""
+    status = inv.read_json(login_status_path(), {}) or {}
+    if status.get("state") == "running":
+        raise HTTPException(409, "Log in to all is running.")
+    status.update(state="dismissed", message="")
+    write_login({k: v for k, v in status.items() if k != "running"})
+    return {"ok": True}
+
+
 @router.post("/login/stop")
 def stop_login():
     """Ends a Log in to all that hangs: the command and everything it started."""

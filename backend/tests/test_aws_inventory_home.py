@@ -381,3 +381,16 @@ class SsoAccountsTest(HomeScreensTest):
         self.assertEqual(rows[NONP]["profiles"], ["payments-nonp"])
         self.assertEqual(rows["999999999999"]["profiles"], [])
         self.assertFalse(rows["999999999999"]["in_inventory"])
+
+
+class DismissLoginTest(HomeScreensTest):
+    def test_an_old_failed_login_notice_can_be_dismissed(self):
+        aws_login_module  # noqa: B018
+        from app.api import aws_inventory_home as home
+        with TestClient(app) as client:
+            home.write_login({"state": "failed", "finished": "2026-12-10T22:10:00", "message": "SSL", "profiles": {"a": {"status": "failed"}}})
+            self.assertEqual(client.get(f"{API}/login").json()["state"], "failed")
+            self.assertEqual(client.post(f"{API}/login/dismiss", json={}).status_code, 200)
+            after = client.get(f"{API}/login").json()
+            self.assertEqual((after["state"], after["message"]), ("dismissed", ""))
+            self.assertIn("a", after["profiles"])

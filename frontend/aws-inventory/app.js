@@ -403,7 +403,7 @@
       return `<section class="strip run">${LOCK_ICON}<div><strong>The AWS login is running</strong> in its own command prompt window titled “OWL - AWS login” (check the taskbar); your browser opens for each account to sign in with SSO. This page updates when it ends.</div><button class="button small" type="button" id="login-stop">Stop</button></section>`;
     }
     if (login.state === "failed" || login.state === "ended" || login.state === "stopped") {
-      return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not finish cleanly</strong> (${esc(when(login.finished))})${login.message ? `: ${esc(login.message)}` : "."}</div><button class="button small" type="button" data-login-again>Try again</button></section>`;
+      return `<section class="strip">${LOCK_ICON}<div><strong>The last Log in to all did not finish cleanly</strong> (${esc(when(login.finished))})${login.message ? `: ${esc(login.message)}` : "."}</div><button class="button small" type="button" data-login-again>Try again</button> <button class="button small" type="button" id="login-dismiss">Dismiss</button></section>`;
     }
     if (need.length) {
       return `<section class="strip">${LOCK_ICON}<div><strong>${plural(need.length, "account needs", "accounts need")} a login</strong> before ${need.length === 1 ? "it" : "they"} can sync: ${esc(need.join(", "))}.</div><button class="button small" type="button" data-login-again>Log in to all</button></section>`;
@@ -428,6 +428,12 @@
       busy(stop, "Stopping…");
       try { await send("/login/stop", "POST", {}); await homePage(); }
       catch (e) { message(box, e.message, true); idleButton(stop); }
+    });
+    const dismiss = $("#login-dismiss");
+    if (dismiss) dismiss.addEventListener("click", async () => {
+      busy(dismiss, "…");
+      try { await send("/login/dismiss", "POST", {}); await homePage(); }
+      catch (e) { message(box, e.message, true); idleButton(dismiss); }
     });
     view.querySelectorAll("[data-login-again]").forEach(b => b.addEventListener("click", () => start(b)));
   }
