@@ -59,7 +59,7 @@ class ProjectIn(BaseModel):
     product_uuid: str = Field("", max_length=100)
     use_case: str = Field("", max_length=20)
     reference: str = Field("", max_length=300)
-    jira_feature: str = Field("", max_length=100)  # optional: the Jira feature (epic) number, e.g. PAY-1234
+    jira_feature: str = Field("", max_length=100)  # optional: the Jira feature (epic) number, G1457-183
     change_owner: str = Field("", max_length=200)
     summary: str = Field("", max_length=5000)
     description: str = Field("", max_length=50000)

@@ -246,7 +246,7 @@
             <label class="field">Product type<input type="text" name="product_type" list="product-types" value="${esc(state.product_type)}">
               <datalist id="product-types">${cat.product_types.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
             <label class="field">Product ID<input type="text" name="product_id" value="${esc(state.product_id)}"></label>
-            <label class="field">Jira feature number <span class="muted">(optional)</span><input type="text" name="jira_feature" class="mono" value="${esc(state.jira_feature)}" placeholder="e.g. PAY-1234"></label>
+            <label class="field">Jira feature number <span class="muted">(optional)</span><input type="text" name="jira_feature" class="mono" value="${esc(state.jira_feature)}" placeholder="G1457-183"></label>
             <label class="field wide">Product UUID<input type="text" name="product_uuid" class="mono" value="${esc(state.product_uuid)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
           </div></section>
 
