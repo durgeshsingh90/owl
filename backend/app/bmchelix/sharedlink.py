@@ -188,7 +188,7 @@ def destination(dest, env):
         found, why = for_env(found, env)
     if found and any(e.get("record_names") for e in found):  # the services with a DNS name are the ones in use
         found = [e for e in found if e.get("record_names")]
-    out = {**base, "account_id": account, "account_name": known.get("name", ""), "region": (known.get("regions") or [""])[0],
+    out = {**base, "account_id": account, "account_name": known.get("name") or profile, "region": (known.get("regions") or [""])[0],
            "endpoints": found or []}
     if found is None:
         out["note"] = "AWS Inventory has no database yet; sync it."

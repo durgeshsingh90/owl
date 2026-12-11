@@ -820,8 +820,9 @@
       const container = svc => {
         const rows = (title, items) => `<tr class="group"><th colspan="${cols.length + 1}">${title}</th></tr>` + items.map(([label, fn]) =>
           `<tr><th scope="row">${label}</th>${cols.map(e => `<td>${fn(svc.envs[e])}</td>`).join("")}</tr>`).join("");
-        const src = f => d => d.source ? cell([d.source[f]]) : `<span class="muted">pick a project</span>`;
-        const dest = f => d => cell([d.destination[f]]);
+        const named = (x, f) => f === "account_id" && x && x.account_name ? `<br><small class="muted">${esc(x.account_name)}</small>` : "";  // the account's name under its number
+        const src = f => d => d.source ? cell([d.source[f]]) + named(d.source, f) : `<span class="muted">pick a project</span>`;
+        const dest = f => d => cell([d.destination[f]]) + named(d.destination, f);
         const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
         const notes = cols.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
         return `<div class="svc-box"><h3>${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>
