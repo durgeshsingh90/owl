@@ -14,8 +14,8 @@ from pathlib import Path
 ACCOUNT = re.compile(r"\d{12}")
 ROLE_ARN = re.compile(r"arn:aws[\w-]*:iam::(\d{12}):")
 SPLIT = re.compile(r"[-_.]")
-# Last part of a profile name -> the environment it names. Anything else stays as written (work, sec, ...).
-ENV_WORDS = {"dev": "dev", "develop": "dev", "development": "dev", "sbx": "dev", "sandbox": "dev", "lab": "dev",
+# Last part of a profile name -> the environment it names. work is the dev environment under another name; anything else stays as written (sec, ...).
+ENV_WORDS = {"dev": "dev", "develop": "dev", "development": "dev", "sbx": "dev", "sandbox": "dev", "lab": "dev", "work": "dev",
              "stage": "stage", "stg": "stage", "staging": "stage", "nonp": "stage", "nonprod": "stage", "preprod": "stage",
              "uat": "stage", "test": "stage", "tst": "stage", "qa": "stage", "int": "stage",
              "mtf": "mtf", "prod": "prod", "prd": "prod", "production": "prod", "live": "prod"}

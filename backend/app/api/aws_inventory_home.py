@@ -35,7 +35,7 @@ ENVS = ("dev", "stage", "mtf", "prod")
 # Words in a profile name that say which environment it is; the first list that matches wins.
 ENV_WORDS = (("mtf", {"mtf"}), ("prod", {"prod", "prd", "production", "live"}),
              ("stage", {"stage", "stg", "staging", "nonp", "nonprod", "preprod", "uat", "test", "tst", "qa", "int"}),
-             ("dev", {"dev", "develop", "development", "sbx", "sandbox", "lab"}))
+             ("dev", {"dev", "develop", "development", "sbx", "sandbox", "lab", "work"}))
 PROFILE = re.compile(r"[\w.@+-]{1,128}")
 REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-\d")
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d./])")

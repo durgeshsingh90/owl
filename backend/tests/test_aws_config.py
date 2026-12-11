@@ -75,11 +75,11 @@ class AwsConfigTest(unittest.TestCase):
         for q in (PROD, "mc-secureaccess-work", "mc-secureaccess", "MC-SECUREACCESS-DEV"):
             r = aws_config.resolve(q)
             self.assertEqual([m["profile"] for m in r["members"]],
-                             ["mc-secureaccess-dev", "mc-secureaccess-prod", "mc-secureaccess-work"], q)
+                             ["mc-secureaccess-dev", "mc-secureaccess-work", "mc-secureaccess-prod"], q)  # work is a dev environment
             self.assertEqual(r["base"], "mc-secureaccess")
         r = aws_config.resolve(PROD)
         self.assertEqual(r["matched"], "mc-secureaccess-prod")
-        self.assertEqual([(m["env_word"], m["env"]) for m in r["members"]], [("dev", "dev"), ("prod", "prod"), ("work", "")])
+        self.assertEqual([(m["env_word"], m["env"]) for m in r["members"]], [("dev", "dev"), ("work", "dev"), ("prod", "prod")])
         self.assertFalse(aws_config.resolve("nothing-like-this")["found"])
         self.assertFalse(aws_config.resolve("")["found"])
 
@@ -133,12 +133,12 @@ class AwsConfigTest(unittest.TestCase):
         s = self.client.get(f"{api}/services/{slug}").json()
         self.assertEqual(s["platform"], "aws")
         self.assertEqual([(p["profile"], p["account"], p["env"]) for p in s["places"]],
-                         [("mc-secureaccess-dev", DEV, "dev"), ("mc-secureaccess-prod", PROD, "prod"),
-                          ("mc-secureaccess-work", WORK, "work")])
+                         [("mc-secureaccess-dev", DEV, "dev"), ("mc-secureaccess-work", WORK, "work"),
+                           ("mc-secureaccess-prod", PROD, "prod")])
         self.assertIn(f"mc-secureaccess-prod ({PROD})", s["location"])
         # The sidebar's list says the same: every profile the service page shows.
         listed = next(x for x in self.client.get(f"{api}/services").json()["services"] if x["slug"] == slug)
-        self.assertEqual([x["profile"] for x in listed["profiles"]], ["mc-secureaccess-dev", "mc-secureaccess-prod", "mc-secureaccess-work"])
+        self.assertEqual([x["profile"] for x in listed["profiles"]], ["mc-secureaccess-dev", "mc-secureaccess-work", "mc-secureaccess-prod"])
         # Found by the number, by the name, or by the environment word.
         for q in (WORK, "mc-secureaccess-prod", "secureaccess"):
             self.assertEqual([x["slug"] for x in self.client.get(f"{api}/search", params={"q": q}).json()["results"]], [slug], q)
