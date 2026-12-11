@@ -1,0 +1,125 @@
+"""UC-2 (ingress: outside AWS to an AWS account, a centralized NLB with PrivateLink): the change's Excel, filled from
+what OWL knows. The application VPC is the project's own account and VPC for the environment; its endpoint service,
+NLB, DNS name and port come from that account in AWS Inventory; the centralized VPC is the account of the centralized
+endpoint service (nonp for dev and stage, prod for MTF and prod)."""
+
+from app.bmchelix import catalog, inventory, sharedlink
+
+CENTRAL_BASE = "mc-centralized-endpoint-service"
+TITLE = "From outside AWS(Mastercard datacenter, F5, data bricks, etc) to AWS account - ingress connectivity - Create centralized NLB/privatelink"
+OUTCOME = ("Create VPC endpoint  in Centralized VPC", "Create centralized NLB", "Create R53 records in Centralized VPC")
+
+
+def pick(project, env):
+    """The values for one environment, and notes about whatever could not be found."""
+    notes = []
+    app = next((a for a in project.get("cloud_accounts", []) if a["env"] == env and a["cloud"] == "aws"), None) or {}
+    app_account, app_vpc = app.get("account_id", ""), app.get("network_id", "")
+    if not app_account:
+        notes.append("No AWS account is set for this environment on the project.")
+    eps = []
+    if app_account:
+        found = sharedlink.endpoint_services(app_account, "")
+        if found is None:
+            notes.append("AWS Inventory has no database yet; sync it.")
+        elif not found:
+            notes.append(f"AWS Inventory has no VPC endpoint service in account {app_account}; sync that account.")
+        else:
+            eps = [e for e in found if e["vpc_id"] == app_vpc] if app_vpc else sharedlink.for_env(found, env)[0]
+            if app_vpc and not eps:
+                notes.append(f"No VPC endpoint service in {app_vpc}.")
+            if any(e.get("record_names") for e in eps):  # the ones with a DNS name are the ones in use
+                eps = [e for e in eps if e.get("record_names")]
+    profile = f"{CENTRAL_BASE}-{sharedlink.ACCOUNT_OF_ENV[env]}"
+    known = next((a for a in inventory.aws_accounts()["accounts"] if (a.get("profile") or "").lower() == profile), None)
+    central_account, central_vpc = "", ""
+    if known is None:
+        notes.append(f"{profile} is not in AWS Inventory.")
+    else:
+        central_account = known["account_id"]
+        vpcs = inventory.aws_networks(central_account)
+        named = [v for v in vpcs if env in sharedlink.env_in(str(v["name"]).lower())]
+        chosen = named or (vpcs if len(vpcs) == 1 else [])
+        central_vpc = sharedlink._first(v["vpc_id"] for v in chosen)
+        if vpcs and not chosen:
+            notes.append(f"{profile} has {len(vpcs)} VPCs and none is named for {env}; name or tag the centralized VPC.")
+    first = sharedlink._first
+    return {"central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
+            "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),
+            "nlb": first(e.get("lb_dns") for e in eps), "service_id": first(e.get("endpoint_service_name") for e in eps),
+            "port": first(p for e in eps for p in e.get("ports", [])), "notes": notes}
+
+
+def build(project, env):
+    """(workbook, expected cells): sheet "From outside AWS" in the layout of the template, and a Summary sheet."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    label = catalog.ENV_LABELS.get(env, env)
+    v = pick(project, env)
+    wb = Workbook()
+    summary = wb.active
+    summary.title = "Summary"
+    ws = wb.create_sheet("From outside AWS")
+    wb.active = 1
+    ws.column_dimensions["A"].width = 4
+    ws.column_dimensions["B"].width = 44
+    ws.column_dimensions["C"].width = 90
+    thin, thick = Side(style="thin"), Side(style="medium")
+    expected = {}
+    ws.merge_cells("B1:C2")
+    ws["B1"] = f"{TITLE}({label})"
+    ws["B1"].font = Font(bold=True, size=20, underline="single")
+    ws["B1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for c in ("B1", "C1", "B2", "C2"):
+        ws[c].fill = PatternFill("solid", fgColor="D4E83A")
+    ws.row_dimensions[1].height = 32
+    ws.row_dimensions[2].height = 32
+    row = 3
+
+    def table(title, items):
+        nonlocal row
+        top, last = row, row + len(items)
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+        ws.cell(row, 2, title).font = Font(bold=True, size=14)
+        ws.cell(row, 2).alignment = Alignment(horizontal="center")
+        row += 1
+        for lab, val in items:
+            ws.cell(row, 2, lab).font = Font(size=14)
+            cell = ws.cell(row, 3, val)
+            cell.number_format = "@"
+            cell.font = Font(size=14)
+            cell.alignment = Alignment(horizontal="left", wrap_text=True)
+            expected[(ws.title, f"C{row}")] = val
+            row += 1
+        for r in range(top, last + 1):
+            for c in (2, 3):
+                ws.cell(r, c).border = Border(left=thick if c == 2 else thin, right=thick if c == 3 else thin,
+                                              top=thick if r == top else thin, bottom=thick if r == last else thin)
+
+    table("Source - Centralized VPC", [("AWS account no,", v["central_account"]), ("VPC id (env)", v["central_vpc"])])
+    row += 3
+    table("Application VPC", [("AWS account no,", v["app_account"]), ("VPC id (env)", v["app_vpc"]), ("DnsName - SEP URL", v["dns"]),
+                              ("NLB DNS name", v["nlb"]), ("VPC endpoint service ID", v["service_id"]), ("ServiceDestinationPort", v["port"])])
+    row += 1
+    ws.cell(row, 2, "Outcome of this task will be:").font = Font(bold=True, size=14, underline="single")
+    row += 1
+    for line in OUTCOME:
+        ws.cell(row, 2, line).font = Font(size=14)
+        row += 1
+    if v["notes"]:
+        row += 1
+        for n in v["notes"]:
+            ws.cell(row, 2, f"Note: {n}").font = Font(italic=True, color="9C0006")
+            row += 1
+    summary.append(["Item", "Value"])
+    for lab, val in (("Change", f"{TITLE}({label})"), ("Project", project.get("name", "")), ("Environment", label),
+                     ("Centralized VPC account", v["central_account"]), ("Centralized VPC", v["central_vpc"]),
+                     ("Application account", v["app_account"]), ("Application VPC", v["app_vpc"]), ("DNS name - SEP URL", v["dns"]),
+                     ("NLB DNS name", v["nlb"]), ("VPC endpoint service ID", v["service_id"]), ("Port", v["port"])):
+        summary.append([lab, val])
+    for cell in summary[1]:
+        cell.font = Font(bold=True)
+    summary.column_dimensions["A"].width = 28
+    summary.column_dimensions["B"].width = 100
+    return wb, expected

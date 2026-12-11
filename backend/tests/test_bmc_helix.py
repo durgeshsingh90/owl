@@ -118,6 +118,16 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(self.client.get(f"{API}/projects/{made['id']}").json()["project"]["jira_feature"], "PAY-1234")
 
+    def test_uc2_excel_uses_the_ingress_sheet(self):
+        import io
+        import openpyxl
+        pid = self.create(use_case="UC-2")["project"]["id"]
+        made = self.client.post(f"{API}/projects/{pid}/excel", params={"env": "dev"})
+        self.assertEqual(made.status_code, 200, made.text)
+        wb = openpyxl.load_workbook(io.BytesIO(self.client.get(f"{API}/excel/{made.json()['id']}/download").content))
+        self.assertEqual(wb.sheetnames, ["Summary", "From outside AWS"])
+        self.assertEqual(wb["From outside AWS"]["C10"].value, DEV)  # the project's own account for Dev
+
     def test_a_failed_export_says_why_instead_of_returning_a_file(self):
         from unittest.mock import patch
         pid = self.create()["project"]["id"]

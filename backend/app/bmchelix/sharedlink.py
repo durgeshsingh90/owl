@@ -157,7 +157,7 @@ def _endpoint_services(db, account_id, region):
         vpc = (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", "")
         hints = " ".join([_text(r["name"], r["data"]), _text(lb["name"], lb["data"]) if lb else "", vpc_text.get(vpc, "")])
         names = _names_for(records, d.get("ServiceName", ""), r["resource_id"], lb_data.get("DNSName", ""))
-        out.append({"hints": hints, "record_names": names, "region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceId") or r["resource_id"] or d.get("ServiceName", "").rsplit(".", 1)[-1],
+        out.append({"hints": hints, "record_names": names, "lb_dns": lb_data.get("DNSName", ""), "region": r["region"], "service_id": r["resource_id"], "endpoint_service_name": d.get("ServiceId") or r["resource_id"] or d.get("ServiceName", "").rsplit(".", 1)[-1],
                     "service_full_name": d.get("ServiceName", ""),
                     "vpc_id": (lb["vpc_id"] if lb else "") or lb_data.get("VpcId", ""), "dns_name": ", ".join(names) or dns,
                     "private_dns_name": d.get("PrivateDnsName", ""), "ports": found})

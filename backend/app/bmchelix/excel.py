@@ -137,6 +137,11 @@ def generate(project, env, plan, use_case, settings, work_items):
             sheet[cell] = text
             expected[(sheet.title, cell)] = text
         used = template.name
+    elif use_case and use_case.get("code") == "UC-2":  # ingress / PrivateLink: the sheet filled from the project and AWS Inventory
+        from app.bmchelix import ingress
+
+        wb, expected = ingress.build(project, env)
+        used = ""
     else:
         wb, expected = _default_workbook(values, project, env, work_items)
         used = ""
