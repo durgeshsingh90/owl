@@ -49,22 +49,22 @@ def _upsert(profile, **fields):
         db.commit()
 
 
-def record_check(profile, ok, error="", expires_at=None):
-    """What a live sts get-caller-identity said, now. A new session (it was not signed in before, or its end moved later,
-    as after a new login) gets its sign-in time now; the same session keeps the time it first had."""
+SESSION_SECONDS = 12 * 3600  # a sign-in lasts 12 hours
+
+
+def record_check(profile, ok, error="", signed_hint=None):
+    """What a live sts get-caller-identity said, now. signed_hint is when the sign-in happened (the SSO cache file's
+    time). A session is new when it was not signed in before or the hint moved later (a new login); the same session
+    keeps its sign-in time, and ends 12 hours after it."""
     now = time.time()
     if not ok:
         _upsert(profile, signed_in=0, error=error or "", checked_at=now, signed_at=None, expires_at=None)
         return
     before = get(profile)
-    fields = {"signed_in": 1, "error": "", "checked_at": now}
-    new_session = before.get("signed_in") != 1 or not before.get("signed_at") or (
-        expires_at and before.get("expires_at") and expires_at > before["expires_at"] + 60)
-    if new_session:
-        fields["signed_at"] = now
-    if expires_at:
-        fields["expires_at"] = expires_at
-    _upsert(profile, **fields)
+    at = min(signed_hint, now) if signed_hint else None
+    new_session = before.get("signed_in") != 1 or not before.get("signed_at") or (at and at > before["signed_at"] + 60)
+    signed = (at or now) if new_session else before["signed_at"]
+    _upsert(profile, signed_in=1, error="", checked_at=now, signed_at=signed, expires_at=signed + SESSION_SECONDS)
 
 
 def set_task(profile, state, **extra):

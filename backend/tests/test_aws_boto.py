@@ -154,3 +154,35 @@ class SignInTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedTokenFileTest(SignInTest):
+    def test_many_threads_renewing_one_shared_token_file_do_not_collide(self):
+        import threading
+        info = aws_boto.profile_info("a-dev")
+        errors, renewed = [], []
+
+        def refresh(i, token, verify):
+            renewed.append(i)
+            fresh = {**(token or {}), "accessToken": "new", "expiresAt": aws_boto._iso(datetime.now(timezone.utc) + timedelta(hours=8))}
+            aws_boto._write_token(info, fresh)
+            return fresh
+        self.token(-5)
+        with patch.object(aws_boto, "_refresh", refresh):
+            def work(i):
+                try:
+                    assert aws_boto.access_token(info) == "new"
+                except Exception as e:  # noqa: BLE001
+                    errors.append(e)
+            threads = [threading.Thread(target=work, args=(i,)) for i in range(20)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        self.assertEqual(errors, [])
+        self.assertEqual(len(renewed), 1)  # one renewal for all of them
+
+    def test_a_cache_file_that_cannot_be_replaced_does_not_fail_the_sign_in(self):
+        info = aws_boto.profile_info("a-dev")
+        token = {"accessToken": "mem", "expiresAt": aws_boto._iso(datetime.now(timezone.utc) + timedelta(hours=1))}
+        with patch.object(aws_boto.os, "replace", side_effect=PermissionError(32, "in use")), patch.object(aws_boto.time, "sleep", lambda s: None):
+            aws_boto._write_token(info, token)  # no exception
+        self.assertEqual(aws_boto._read_token(info)["accessToken"] if not aws_boto.token_file(info).exists() else "mem", "mem")

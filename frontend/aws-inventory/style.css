@@ -431,3 +431,4 @@ details.manual form{margin-top:12px}
 .si-tick,.sync-tick{font-size:.78rem;font-weight:600}
 .si-tick{display:block;margin-top:2px}
 .si-tick.yes,.sync-tick.yes{color:#16a34a}.si-tick.no,.sync-tick.no{color:var(--muted,#9ca3af)}
+.si-buttons{display:flex;flex-direction:column;gap:4px}

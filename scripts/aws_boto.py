@@ -139,7 +139,7 @@ def _read_token(info):
     try:
         return json.loads(token_file(info).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return _FRESH.get(str(token_file(info)))  # unreadable for a moment (being replaced): the last one we saved
 
 
 def _valid(token, early=EARLY) -> bool:
@@ -173,22 +173,54 @@ def _refresh(info, token, verify):
     return fresh
 
 
+_TOKEN_LOCKS: dict = {}
+_TOKEN_LOCKS_GUARD = threading.Lock()
+_FRESH: dict = {}  # a renewed token kept in memory, for when the cache file cannot be written (another program holds it)
+
+
+def _token_lock(info):
+    key = str(token_file(info))
+    with _TOKEN_LOCKS_GUARD:
+        return _TOKEN_LOCKS.setdefault(key, threading.Lock())
+
+
 def _write_token(info, token):
+    """Saves the token where the AWS CLI keeps it. Many accounts share one file, so the temp name is unique and a
+    replace that Windows refuses (WinError 32: the file is open elsewhere) is retried; if it still fails the renewed
+    token stays in memory and the work goes on."""
     path = token_file(info)
+    _FRESH[str(path)] = token
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(token), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(token), encoding="utf-8")
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(0.1 * (attempt + 1) ** 0.5)
+    except OSError:
+        pass
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
 
 
 def access_token(info, verify=False) -> str:
-    """The profile's valid SSO access token; NotSignedIn when there is none and it cannot be renewed."""
+    """The profile's valid SSO access token; NotSignedIn when there is none and it cannot be renewed. One thread renews
+    it for everyone who shares the file (a refresh token works once; two renewals at the same time spoil each other)."""
     token = _read_token(info)
     if _valid(token):
         return token["accessToken"]
-    token = _refresh(info, token, verify)
-    if _valid(token):
-        return token["accessToken"]
+    with _token_lock(info):
+        for candidate in (_read_token(info), _FRESH.get(str(token_file(info)))):
+            if _valid(candidate):
+                return candidate["accessToken"]
+        token = _refresh(info, _read_token(info) or token, verify)
+        if _valid(token):
+            return token["accessToken"]
     raise NotSignedIn(f"No valid SSO sign-in for {info.get('name', 'this profile')}: it has to log in.")
 
 

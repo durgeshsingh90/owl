@@ -2055,7 +2055,8 @@
         return `<div class="si-row"><div class="si-main"><span class="si-name" title="${esc(a.profile)}"><span class="acct-id">${esc(ids[a.profile] || "")}</span> ${esc(a.name)}</span>
           <span class="si-num mono">${esc(a.account_id || "number not known yet")}</span>
           <span class="si-state ${state[0]}"><i></i>${state[1]}</span>${a.signed_in === true && a.expires_at ? `<span class="si-time" title="Signed in ${esc(when(a.signed_at * 1000))}">Time left <b class="left" data-end="${a.expires_at}">${left(a.expires_at)}</b>${a.signed_at ? ` · in at ${esc(hms(a.signed_at))}` : ""}</span>` : ""}<span class="si-tick ${a.last_sync ? "yes" : "no"}" title="${a.last_sync ? `Last synced ${esc(when(a.last_sync))}` : "Never synced"}">${a.last_sync ? "✓ Synced" : "✗ Not synced"}${a.last_sync ? ` · ${esc(ago(a.last_sync))}` : ""}</span>${a.sync ? `<span class="si-sync ${a.sync.state}">${a.sync.state === "syncing" ? `Syncing now · ${number(a.sync.done)}/${number(a.sync.total)} commands` : a.sync.state === "done" ? "Synced in this run" : "Waiting to sync"}</span>` : ""}${err ? `<span class="si-err">${esc(err)}</span>` : ""}</div>
-          <button class="button small${a.signed_in === true ? "" : " primary"}" type="button" data-signin="${esc(a.profile)}"${busy ? " disabled" : ""}>${busy ? "…" : a.signed_in === true ? "Again" : "Sign in"}</button></div>`;
+          <div class="si-buttons"><button class="button small${a.signed_in === true ? "" : " primary"}" type="button" data-signin="${esc(a.profile)}"${busy ? " disabled" : ""}>${busy ? "…" : "Log in"}</button>
+            <button class="button small" type="button" data-signsync="${esc(a.profile)}"${a.sync && a.sync.state === "syncing" ? " disabled" : ""}>Sync</button></div></div>`;
       }).join("")}`;
   }
 
@@ -2075,6 +2076,16 @@
     signins.querySelectorAll("[data-signin]").forEach(b => b.addEventListener("click", async () => {
       b.disabled = true;
       try { await send(`/login/accounts/${encodeURIComponent(b.dataset.signin)}`, "POST", {}); } catch (e) { alert(e.message); }
+      signinLoad(false);
+    }));
+    signins.querySelectorAll("[data-signsync]").forEach(b => b.addEventListener("click", async () => {
+      const row = signinRows.find(a => a.profile === b.dataset.signsync);
+      b.disabled = true;
+      try {
+        if (!row || row.signed_in !== true) throw new Error("Log in to this account first.");
+        await send("/sync", "POST", {profiles: [b.dataset.signsync]});
+        location.hash = "#/sync";
+      } catch (e) { alert(e.message); }
       signinLoad(false);
     }));
     clearTimeout(signinTimer);

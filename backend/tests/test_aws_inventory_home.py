@@ -397,17 +397,18 @@ class DismissLoginTest(HomeScreensTest):
 
 
 class SessionTimerTest(HomeScreensTest):
-    def test_sign_in_time_and_session_end_are_kept_and_a_new_login_resets_the_time(self):
+    def test_a_session_lasts_twelve_hours_from_its_sign_in_and_a_new_login_resets_it(self):
         from app import aws_signin as store
+        now = time.time()
         with TestClient(app):
-            store.record_check("a-dev", True, "", 1000.0 + time.time())
+            store.record_check("a-dev", True, "", now - 3600)
             first = store.get("a-dev")
-            self.assertTrue(first["signed_at"] and first["expires_at"])
-            time.sleep(0.02)
-            store.record_check("a-dev", True, "", first["expires_at"])  # same session: same sign-in time
+            self.assertAlmostEqual(first["signed_at"], now - 3600, delta=1)
+            self.assertAlmostEqual(first["expires_at"], now - 3600 + 12 * 3600, delta=1)
+            store.record_check("a-dev", True, "", now - 3600)  # the same session
             self.assertEqual(store.get("a-dev")["signed_at"], first["signed_at"])
-            store.record_check("a-dev", True, "", first["expires_at"] + 3600)  # a new login: ends later
-            self.assertGreater(store.get("a-dev")["signed_at"], first["signed_at"])
+            store.record_check("a-dev", True, "", now - 10)  # a new login
+            self.assertAlmostEqual(store.get("a-dev")["signed_at"], now - 10, delta=1)
             store.record_check("a-dev", False, "expired")
             self.assertIsNone(store.get("a-dev")["signed_at"])
 

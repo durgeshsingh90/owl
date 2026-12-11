@@ -655,14 +655,14 @@ def signed_in(profile):
     """Asks AWS now and records the answer in the sign-in table (the one source of truth)."""
     ok, why = ask_signed_in(profile)
     try:
-        end = None
+        hint = None
         if ok:
             try:
-                ended = inv.aws_boto().session_ends(profile)
-                end = ended.timestamp() if ended else None
+                boto = inv.aws_boto()
+                hint = boto.token_file(boto.profile_info(profile)).stat().st_mtime
             except Exception:  # noqa: BLE001
-                end = None
-        signin_store.record_check(profile, ok, why, end)
+                hint = None
+        signin_store.record_check(profile, ok, why, hint)
     except Exception:  # noqa: BLE001 - the table is a cache of the truth; a failure to write it must not break a check
         pass
     return ok, why
