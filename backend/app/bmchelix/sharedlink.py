@@ -224,8 +224,9 @@ def _first(values):
 
 
 def workbook(project, env, services):
-    """The connectivity sheet for one environment as .xlsx bytes: for each shared service a Source table (the project's
-    account, VPC, region) and a Destination table (account, VPC, DNS name, ports, VPC endpoint service name)."""
+    """The connectivity workbook for one environment as .xlsx bytes. Sheet "Summary" lists every connectivity in one
+    table; sheet "AWS account to account connecti…" has, for each shared service, a Connectivity heading, a Source table
+    (account, VPC, region) and a Destination table (account, VPC, DNS name, ports, VPC endpoint service name)."""
     import io
 
     from openpyxl import Workbook
@@ -233,50 +234,73 @@ def workbook(project, env, services):
 
     label = catalog.ENV_LABELS.get(env, env)
     names = " & ".join(s["key"] for s in services)
-    ws = Workbook().active
-    ws.title = label[:30]
-    ws.column_dimensions["A"].width = 34
-    ws.column_dimensions["B"].width = 60
-    line = Side(style="thin")
-    box = Border(left=line, right=line, top=line, bottom=line)
-    ws.merge_cells("A1:B1")
-    ws["A1"] = f"AWS VPC to VPC connectivity (From {project['name']} To {names} - {label})"
-    ws["A1"].font = Font(bold=True, size=14, underline="single")
-    ws["A1"].alignment = Alignment(horizontal="center", wrap_text=True)
-    ws.row_dimensions[1].height = 36
-    row = 3
+    wb = Workbook()
+    summary = wb.active
+    summary.title = "Summary"
+    ws = wb.create_sheet("AWS account to account connectivity"[:31])
+    wb.active = 1
+    ws.column_dimensions["A"].width = 4
+    ws.column_dimensions["B"].width = 58
+    ws.column_dimensions["C"].width = 52
+    thin, thick = Side(style="thin"), Side(style="medium")
+    ws.merge_cells("B1:C2")
+    ws["B1"] = f"AWS VPC to VPC connectivity (From {project['name']} VPC To {names} - {label})"
+    ws["B1"].font = Font(bold=True, size=20, underline="single")
+    ws["B1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[1].height = 30
+    ws.row_dimensions[2].height = 30
+    row = 5
+    rows_out = []
 
     def table(title, items):
+        """A boxed table in columns B:C: a centred header over label/value rows, thin lines inside, a medium outline."""
         nonlocal row
-        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
-        ws.cell(row, 1, title).font = Font(bold=True)
-        ws.cell(row, 1).alignment = Alignment(horizontal="center")
-        for c in (1, 2):
-            ws.cell(row, c).border = box
+        top, last = row, row + len(items)
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+        ws.cell(row, 2, title).font = Font(bold=True, size=14)
+        ws.cell(row, 2).alignment = Alignment(horizontal="center")
         row += 1
         for lab, val in items:
-            ws.cell(row, 1, lab).border = box
-            cell = ws.cell(row, 2, val)
-            cell.border = box
+            ws.cell(row, 2, lab).font = Font(size=14)
+            cell = ws.cell(row, 3, val)
             cell.number_format = "@"  # account numbers and ports stay text
+            cell.font = Font(size=14)
             cell.alignment = Alignment(horizontal="left", wrap_text=True)
             row += 1
-        row += 1
+        for r in range(top, last + 1):
+            for c in (2, 3):
+                ws.cell(r, c).border = Border(left=thick if c == 2 else thin, right=thick if c == 3 else thin,
+                                              top=thick if r == top else thin, bottom=thick if r == last else thin)
 
     for n, svc in enumerate(services, 1):
         e = svc["envs"][env]
         src, dst = e["source"] or {}, e["destination"]
         eps = dst.get("endpoints") or []
-        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
-        head = ws.cell(row, 1, f"Connectivity #{n} - {project['name']} {label} to {svc['key']} {'Prod' if ACCOUNT_OF_ENV[env] == 'prod' else 'Non P'}")
-        head.fill = PatternFill("solid", fgColor="D4E83A")
-        head.font = Font(bold=True)
+        heading = f"Connectivity #{n} - {project['name']} {label} to {svc['key']} {'Prod' if ACCOUNT_OF_ENV[env] == 'prod' else 'Non P'}"
+        ws.cell(row, 2, heading).fill = PatternFill("solid", fgColor="FFFF00")
+        ws.cell(row, 2).font = Font(size=14)
         row += 1
-        table("Source", [("AWS account no", src.get("account_id", "")), ("VPC id (env)", src.get("vpc_id", "")), ("Region", src.get("region", ""))])
-        table("Destination", [("AWS account no", dst.get("account_id", "")), ("VPC id (env)", _first(x["vpc_id"] for x in eps)),
-                              ("DNS name/URL", _first(x["dns_name"] for x in eps)),
-                              ("Destination Ports", _first(p for x in eps for p in x["ports"])),
-                              ("VPC endpoint service name", _first(x["endpoint_service_name"] for x in eps))])
+        source_items = [("AWS account no,", src.get("account_id", "")), ("VPC id (env)", src.get("vpc_id", "")),
+                        ("Region", str(src.get("region", "")).upper())]
+        dest_items = [("AWS account no", dst.get("account_id", "")), ("VPC id (env)", _first(x["vpc_id"] for x in eps)),
+                      ("DNS name/URL", _first(x["dns_name"] for x in eps)),
+                      ("Destination Ports", _first(p for x in eps for p in x["ports"])),
+                      ("VPC endpoint service name", _first(x["endpoint_service_name"] for x in eps))]
+        table("Source", source_items)
+        row += 3  # the template leaves three empty rows between Source and Destination
+        table("Destination", dest_items)
+        row += 1
+        rows_out.append([n, heading, *[v for _, v in source_items], *[v for _, v in dest_items]])
+
+    head = ["#", "Connectivity", "Source account", "Source VPC", "Source region", "Destination account", "Destination VPC",
+            "DNS name/URL", "Destination ports", "VPC endpoint service name"]
+    summary.append(head)
+    for r in rows_out:
+        summary.append([str(v) if i else v for i, v in enumerate(r)])
+    for cell in summary[1]:
+        cell.font = Font(bold=True)
+    for i, w in enumerate((5, 60, 18, 24, 14, 18, 24, 44, 16, 32), 1):
+        summary.column_dimensions[chr(64 + i)].width = w
     out = io.BytesIO()
-    ws.parent.save(out)
+    wb.save(out)
     return out.getvalue()

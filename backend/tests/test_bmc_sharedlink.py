@@ -96,15 +96,23 @@ class SharedLinkTest(unittest.TestCase):
             with patch.object(sharedlink, "destinations", return_value=[pinned]):
                 services = sharedlink.build(PROJECT)
         data = sharedlink.workbook(PROJECT, "dev", services)
-        ws = load_workbook(io.BytesIO(data)).active
+        book = load_workbook(io.BytesIO(data))
+        self.assertEqual(book.sheetnames, ["Summary", "AWS account to account connecti"])
+        ws = book["AWS account to account connecti"]
         cells = [[c.value for c in r] for r in ws.iter_rows()]
         flat = [v for r in cells for v in r if v]
-        self.assertIn("AWS VPC to VPC connectivity (From Pay To SPM - Dev)", flat)
+        self.assertIn("AWS VPC to VPC connectivity (From Pay VPC To SPM - Dev)", flat)
         self.assertIn("Connectivity #1 - Pay Dev to SPM Non P", flat)
         for label in ("Source", "Destination", "AWS account no", "VPC id (env)", "Region", "DNS name/URL", "Destination Ports", "VPC endpoint service name"):
             self.assertIn(label, flat)
         self.assertIn(SPM_DEV, flat)
         self.assertIn("vpc-app1", flat)
+        # the layout of the template: tables in B:C, a yellow heading in B, three empty rows between Source and Destination
+        rows = {r[1].value: r[1].row for r in ws.iter_rows() if r[1].value}
+        self.assertEqual((rows["Connectivity #1 - Pay Dev to SPM Non P"], rows["Source"], rows["Destination"]), (5, 6, 13))
+        self.assertEqual(ws["B5"].fill.fgColor.rgb[-6:], "FFFF00")
+        summary = [[c.value for c in r] for r in book["Summary"].iter_rows()]
+        self.assertEqual(len(summary), 2)
 
     def test_work_vpc_is_dev_and_the_other_nonp_vpc_is_stage(self):
         eps = [{"vpc_id": "a", "hints": "mastercard-nonp-work-default-vpc"}, {"vpc_id": "b", "hints": "mastercard-nonp-nonp-default-vpc"}]
