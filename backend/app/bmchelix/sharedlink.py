@@ -270,6 +270,7 @@ def workbook(project, env, services):
         ws.cell(row, 2).alignment = Alignment(horizontal="center")
         row += 1
         for lab, val in items:
+            val = val if str(val or "").strip() else "-"  # not there yet: a dash, never blank
             ws.cell(row, 2, lab).font = Font(size=14)
             cell = ws.cell(row, 3, val)
             cell.number_format = "@"  # account numbers and ports stay text

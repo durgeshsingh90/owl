@@ -85,6 +85,7 @@ def build(project, env):
         ws.cell(row, 2).alignment = Alignment(horizontal="center")
         row += 1
         for lab, val in items:
+            val = val if str(val or "").strip() else "-"  # not there yet (the account is new, not synced, not set): a dash, never blank
             ws.cell(row, 2, lab).font = Font(size=14)
             cell = ws.cell(row, 3, val)
             cell.number_format = "@"
@@ -117,7 +118,7 @@ def build(project, env):
                      ("Centralized VPC account", v["central_account"]), ("Centralized VPC", v["central_vpc"]),
                      ("Application account", v["app_account"]), ("Application VPC", v["app_vpc"]), ("DNS name - SEP URL", v["dns"]),
                      ("NLB DNS name", v["nlb"]), ("VPC endpoint service ID", v["service_id"]), ("Port", v["port"])):
-        summary.append([lab, val])
+        summary.append([lab, val if str(val or "").strip() else "-"])
     for cell in summary[1]:
         cell.font = Font(bold=True)
     summary.column_dimensions["A"].width = 28

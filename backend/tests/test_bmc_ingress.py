@@ -52,3 +52,11 @@ class IngressTest(unittest.TestCase):
         notes = [ws.cell(r, 2).value for r in range(3, 40) if str(ws.cell(r, 2).value or "").startswith("Note:")]
         self.assertTrue(any("not in AWS Inventory" in n for n in notes))
         self.assertTrue(any("no VPC endpoint service" in n for n in notes))
+
+    def test_a_value_that_is_not_there_yet_is_a_dash(self):
+        with patch("app.bmchelix.sharedlink.endpoint_services", return_value=[]), \
+                patch("app.bmchelix.inventory.aws_accounts", return_value={"accounts": []}):
+            wb, expected = ingress.build({"name": "P", "cloud_accounts": []}, "dev")
+        ws = wb["From outside AWS"]
+        self.assertEqual([ws.cell(r, 3).value for r in (4, 5, 10, 11, 12, 13, 14, 15)], ["-"] * 8)
+        self.assertTrue(all(v == "-" for v in expected.values()))
