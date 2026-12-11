@@ -407,16 +407,21 @@ def set_shared(name: str, body: SharedFlag):
     """Say whether an account is a shared-services account. Project maps use it."""
     profile, entry = inv.saved_profile(name)
     state = ui()
-    m = dict(state["accounts"].get(profile) or {})
-    if body.shared is None:
-        m.pop("shared", None)
-    else:
-        m["shared"] = body.shared
-    state["accounts"][profile] = m
+    _, remembered = inv.saved()
+    base = aws_config.split_name(profile)[0]
+    # Every environment of the account (mc-spm-edge-site-nonp, -prod, -work …) follows the one that was changed.
+    family = [p for p in remembered if aws_config.split_name(p)[0] == base] or [profile]
+    for p in family:
+        m = dict(state["accounts"].get(p) or {})
+        if body.shared is None:
+            m.pop("shared", None)
+        else:
+            m["shared"] = body.shared
+        state["accounts"][p] = m
     save_ui(state)
     shared = is_shared(state, profile, (entry or {}).get("account_id", ""))
     service = keep_service(state, profile) if shared else ""
-    return {"ok": True, "profile": profile, "shared": body.shared, "is_shared": shared, "service": service}
+    return {"ok": True, "profile": profile, "profiles": family, "shared": body.shared, "is_shared": shared, "service": service}
 
 
 @router.post("/accounts/shared-all")

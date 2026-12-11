@@ -424,3 +424,17 @@ class HistoryCopyTest(unittest.TestCase):
             inv.archive(Run, {"account_id": "111"}, "x/f.json")  # logged, not raised
         inv.archive(Run, {"account_id": "111"}, "x/f.json")
         self.assertTrue((Run.out / "_history" / "r1" / "111" / "x" / "f.json").exists())
+
+
+class SharedFamilyTest(HomeScreensTest):
+    def test_marking_one_environment_shared_marks_every_environment_of_it(self):
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {
+            "mc-spm-edge-site-nonp": {}, "mc-spm-edge-site-prod": {}, "mc-spm-edge-site-work": {}, "other-prod": {}}})
+        with TestClient(app) as client:
+            r = client.put(f"{API}/accounts/mc-spm-edge-site-nonp/shared", json={"shared": True}).json()
+            self.assertEqual(sorted(r["profiles"]), ["mc-spm-edge-site-nonp", "mc-spm-edge-site-prod", "mc-spm-edge-site-work"])
+            rows = {a["profile"]: a["is_shared"] for a in client.get(f"{API}/home").json()["accounts"]}
+            self.assertEqual([p for p, v in rows.items() if v], sorted(r["profiles"]))
+            client.put(f"{API}/accounts/mc-spm-edge-site-prod/shared", json={"shared": False})
+            rows = {a["profile"]: a["is_shared"] for a in client.get(f"{API}/home").json()["accounts"]}
+            self.assertFalse(any(rows[p] for p in r["profiles"]))
