@@ -42,6 +42,12 @@ def batch_files(value: Batch):
 def list_services():
     """Every service; an AWS service linked by profile also lists all the profiles it has now (its environments in the
     AWS config), so the sidebar says what the service page shows."""
+    try:
+        from app.api import aws_inventory_home
+
+        aws_inventory_home.ensure_shared_services()  # one service per family of shared accounts, with every environment
+    except Exception:  # noqa: BLE001 - the list still shows what is saved
+        pass
     services = store.services()
     for s in services:
         if s.get("platform") == "aws" and any(p.get("profile") for p in s.get("places") or []):

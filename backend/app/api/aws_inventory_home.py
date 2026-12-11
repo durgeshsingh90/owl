@@ -440,6 +440,21 @@ def share_all():
     return {"ok": True, "accounts": len(remembered), "services": len(families)}
 
 
+ENV_SORT = {"dev": 0, "stage": 1, "mtf": 2, "prod": 3}
+
+
+def ensure_shared_services():
+    """Every family of shared accounts has its service record with all its environments (called when services are listed)."""
+    state = ui()
+    _, remembered = inv.saved()
+    done = set()
+    for p, e in remembered.items():
+        base = aws_config.split_name(p)[0]
+        if base not in done and is_shared(state, p, e.get("account_id") or ""):
+            done.add(base)
+            keep_service(state, p)
+
+
 def keep_service(state, profile):
     """A family of shared accounts (mc-spm-edge-site-nonp and -prod) is one shared service that BMC Helix projects can
     pick. Keeps its record in step with the accounts marked shared; returns its slug, "" when that did not work."""
@@ -454,12 +469,21 @@ def keep_service(state, profile):
             word = aws_config.split_name(p)[1]
             regions = regions_of(e, settings)
             members.append({"profile": p, "account_id": e.get("account_id") or "", "region": regions[0] if regions else "", "env_word": word})
+        # The environments of the family that the AWS config has but AWS Inventory does not (dev, work …) belong to it too.
+        have = {m["profile"] for m in members}
+        for c in aws_config.profiles():
+            if c["profile"] not in have and aws_config.split_name(c["profile"])[0] == base:
+                members.append({"profile": c["profile"], "account_id": c.get("account_id") or "", "region": c.get("region") or settings.get("global_region", ""),
+                                "env_word": aws_config.split_name(c["profile"])[1]})
+        members.sort(key=lambda m: (ENV_SORT.get(aws_config.env_of(m["env_word"]), 9), m["profile"]))
         family = {m["profile"] for m in members}
-        slug, name = None, base
+        slug, name, places = None, base, set()
         for sv in store.services():
             if sv.get("platform") == "aws" and any(pl.get("profile") in family for pl in sv.get("places") or []):
-                slug, name = sv["slug"], sv["name"]
+                slug, name, places = sv["slug"], sv["name"], {pl.get("profile") for pl in sv.get("places") or []}
                 break
+        if slug and places == family:
+            return slug  # already up to date: nothing to write
         return store.link_aws_service(name, members, slug=slug) if members else ""
     except Exception:  # noqa: BLE001 - marking an account must not fail because the service record could not be kept
         return ""

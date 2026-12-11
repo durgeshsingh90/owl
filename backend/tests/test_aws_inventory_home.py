@@ -439,3 +439,19 @@ class SharedFamilyTest(HomeScreensTest):
             client.put(f"{API}/accounts/mc-spm-edge-site-prod/shared", json={"shared": False})
             rows = {a["profile"]: a["is_shared"] for a in client.get(f"{API}/home").json()["accounts"]}
             self.assertFalse(any(rows[p] for p in r["profiles"]))
+
+
+class SharedServiceEnvsTest(HomeScreensTest):
+    def test_a_shared_service_lists_every_environment_including_dev_and_work_from_the_aws_config(self):
+        config = self.root / "cfg"
+        config.write_text("".join(f"[profile mc-spm-edge-site-{w}]\nsso_account_id = {n}\n" for w, n in
+                                  (("dev", "111111111111"), ("work", "222222222222"), ("nonp", "333333333333"), ("prod", "444444444444"))))
+        inv.write_json(self.root / "aws_accounts.json", {"settings": {}, "accounts": {
+            "mc-spm-edge-site-nonp": {"account_id": "333333333333"}, "mc-spm-edge-site-prod": {"account_id": "444444444444"}}})
+        with patch.dict(os.environ, {"OWL_AWS_CONFIG": str(config)}), TestClient(app) as client:
+            client.put(f"{API}/accounts/mc-spm-edge-site-nonp/shared", json={"shared": True})
+            listed = client.get("/api/onprem-inventory/services").json()["services"]
+        aws = [s for s in listed if s["platform"] == "aws"]
+        self.assertEqual(len(aws), 1)  # one service for the family
+        self.assertEqual([p["profile"] for p in aws[0]["places"]],
+                         ["mc-spm-edge-site-dev", "mc-spm-edge-site-work", "mc-spm-edge-site-nonp", "mc-spm-edge-site-prod"])
