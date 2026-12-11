@@ -263,9 +263,20 @@
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
             <fieldset><legend>Clouds involved</legend><div class="toggles">${cat.clouds.map(c =>
               `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
-            <fieldset><legend>Shared services involved <small style="font-weight:400" class="muted">on-prem services from On-prem services (an on-prem one brings its zones); AWS ones are the shared accounts in AWS Inventory</small></legend>
-              ${onprem.services.length ? [["onprem", "On-prem"], ["aws", "AWS"]].map(([platform, title]) => {
+            <fieldset><legend>Shared services involved <small style="font-weight:400" class="muted">on-prem services from On-prem services (an on-prem one brings its zones); Shared AWS ones are the shared accounts in AWS Inventory, one entry per service with all its environments</small></legend>
+              ${onprem.services.length ? [["onprem", "On-prem"], ["aws", "Shared AWS"]].map(([platform, title]) => {
                 const list = onprem.services.filter(s => (s.platform || "onprem") === platform);
+                if (platform === "aws") {
+                  // One entry per shared service, however many environments (nonp, prod, work …) it has: ticking it takes them all.
+                  const groups = new Map();
+                  list.forEach(s => {
+                    const key = String(s.name).toLowerCase().replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/, "").trim();
+                    const g = groups.get(key) || {name: String(s.name).replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/i, "").trim() || s.name, slugs: [], count: 0};
+                    g.slugs.push(s.slug); g.count += Math.max(1, (s.places || []).length);
+                    groups.set(key, g);
+                  });
+                  return groups.size ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${[...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => `<label class="toggle"><input type="checkbox" data-svc="${esc(g.slugs[0])}" data-slugs="${esc(g.slugs.join(","))}" data-platform="aws" data-site="" data-zone-of=""${g.slugs.some(x => state.onprem_services.includes(x)) ? " checked" : ""}>${esc(g.name)} <small class="muted">· ${g.count} environment${g.count === 1 ? "" : "s"}</small></label>`).join("")}</div></div>` : "";
+                }
                 return list.length ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${list.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-platform="${esc(platform)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location.replace(/^AWS › /, ""))}</small>` : ""}</label>`).join("")}</div></div>` : "";
               }).join("")
                 : '<p class="muted" style="margin:0">No shared services yet. <a href="../shared-services/#/upload">Upload on-prem JSON</a> or <a href="../aws-inventory/#/shared">mark AWS accounts as shared</a>.</p>'}
@@ -322,8 +333,9 @@
       };
       form.querySelectorAll("[data-svc]").forEach(el => el.addEventListener("change", () => {
         const before = state.onprem_services.flatMap(zonesOf);
-        state.onprem_services = state.onprem_services.filter(s => s !== el.dataset.svc);
-        if (el.checked) state.onprem_services.push(el.dataset.svc);
+        const slugs = (el.dataset.slugs || el.dataset.svc).split(",");  // a Shared AWS entry stands for all its environments
+        state.onprem_services = state.onprem_services.filter(s => !slugs.includes(s));
+        if (el.checked) state.onprem_services.push(...slugs);
         // A service's zones come with it and go with it (unless another chosen service is in the same zone).
         const after = state.onprem_services.flatMap(zonesOf);
         const key = z => `${z.site}|${z.zone}`, keep = new Set(after.map(key)), was = new Set(before.map(key));
