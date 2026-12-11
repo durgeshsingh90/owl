@@ -16,7 +16,7 @@ PLACEHOLDER = re.compile(r"\{([a-z0-9_]+)\}")
 PLACEHOLDERS = {
     "project_name": "Project name", "project_code": "Project code (PRJ-0001)", "program_name": "Program name",
     "product_name": "Product name", "product_type": "Product type", "product_id": "Product ID", "product_uuid": "Product UUID",
-    "use_case": "Use case code", "use_case_name": "Use case name", "reference": "Reference (Jira / request)",
+    "use_case": "Use case code", "use_case_name": "Use case name", "reference": "Reference (Jira / request)", "jira_feature": "Jira feature number",
     "change_owner": "Change owner", "summary": "Project summary", "summary_env": "[ENV] summary",
     "description": "Project description", "description_env": "Description with this environment's accounts, zones and work items",
     "justification": "Business justification", "env": "dev / stage / mtf / prod", "env_label": "Dev / Stage / MTF / Prod",
@@ -87,7 +87,7 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
         "program_name": project.get("program_name", ""), "product_name": project.get("product_name", ""),
         "product_type": project.get("product_type", ""), "product_id": project.get("product_id", ""),
         "product_uuid": project.get("product_uuid", ""), "use_case": project.get("use_case", ""),
-        "use_case_name": use_case["name"] if use_case else "", "reference": project.get("reference", ""),
+        "use_case_name": use_case["name"] if use_case else "", "reference": project.get("reference", ""), "jira_feature": project.get("jira_feature", ""),
         "change_owner": project.get("change_owner", ""), "summary": project.get("summary", ""),
         "summary_env": f"[{label.upper()}] {project.get('summary', '')}".strip(),
         "description": description, "description_env": (description + "\n\n" if description else "") + "\n".join(lines),

@@ -109,6 +109,15 @@ class ChangePilotTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "dev"}).status_code, 200)
         self.assertEqual(self.client.get(f"{API}/shared-links/export", params={"project_id": pid, "env": "zzz"}).status_code, 404)
 
+    def test_the_jira_feature_number_is_optional_and_saved(self):
+        made = self.create()["project"]
+        self.assertEqual(made.get("jira_feature", ""), "")  # not required
+        body = self.client.get(f"{API}/projects/{made['id']}").json()["project"]
+        body.update(jira_feature="PAY-1234")
+        saved = self.client.put(f"{API}/projects/{made['id']}", json={k: v for k, v in body.items() if k in __import__("app.api.bmc_helix", fromlist=["ProjectIn"]).ProjectIn.model_fields})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.client.get(f"{API}/projects/{made['id']}").json()["project"]["jira_feature"], "PAY-1234")
+
     def test_a_failed_export_says_why_instead_of_returning_a_file(self):
         from unittest.mock import patch
         pid = self.create()["project"]["id"]

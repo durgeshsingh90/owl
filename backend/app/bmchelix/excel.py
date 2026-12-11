@@ -85,7 +85,7 @@ def _default_workbook(values, project, env, work_items):
     rows = [("Project", values["project_name"]), ("Project code", values["project_code"]), ("Environment", values["env_label"]),
             ("Use case", f"{values['use_case']} {values['use_case_name']}".strip()), ("Program", values["program_name"]),
             ("Product", values["product_name"]), ("Product type", values["product_type"]), ("Product ID", values["product_id"]),
-            ("Product UUID", values["product_uuid"]), ("Reference", values["reference"]), ("Change owner", values["change_owner"]),
+            ("Product UUID", values["product_uuid"]), ("Reference", values["reference"]), ("Jira feature", values["jira_feature"]), ("Change owner", values["change_owner"]),
             ("Change class", values["change_class"]), ("Window start", values["window_start"]), ("Window end", values["window_end"]),
             ("Summary", values["summary_env"]), ("Description", values["description"]), ("AWS account", values["account_id"]),
             ("AWS account name", values["account_name"]), ("AWS region", values["region"]), ("AWS VPC", values["vpc_id"]),

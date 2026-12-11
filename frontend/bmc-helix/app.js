@@ -101,7 +101,7 @@
 
   // ------------------------------------------------------------------ project form
 
-  const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "",
+  const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "", jira_feature: "",
     use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
     envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
     tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], cloud_accounts: [], onprem_services: []});
@@ -246,6 +246,7 @@
             <label class="field">Product type<input type="text" name="product_type" list="product-types" value="${esc(state.product_type)}">
               <datalist id="product-types">${cat.product_types.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
             <label class="field">Product ID<input type="text" name="product_id" value="${esc(state.product_id)}"></label>
+            <label class="field">Jira feature number <span class="muted">(optional)</span><input type="text" name="jira_feature" class="mono" value="${esc(state.jira_feature)}" placeholder="e.g. PAY-1234"></label>
             <label class="field wide">Product UUID<input type="text" name="product_uuid" class="mono" value="${esc(state.product_uuid)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
           </div></section>
 
@@ -416,7 +417,7 @@
     view.innerHTML = `
       <a class="back" href="#/">‹ Projects</a>
       <div class="head"><div><p class="mono" style="margin:0 0 4px">${esc(p.code)}</p><h1>${esc(p.name)}</h1>
-        <p>${data.use_case ? `${esc(data.use_case.code)} · ${esc(data.use_case.name)}` : "No use case chosen"}${p.change_owner ? " · " + esc(p.change_owner) : ""}${p.plan.locked_at ? " · Plan locked" : ""}</p></div>
+        <p>${p.jira_feature ? `<span class="mono">${esc(p.jira_feature)}</span> · ` : ""}${data.use_case ? `${esc(data.use_case.code)} · ${esc(data.use_case.name)}` : "No use case chosen"}${p.change_owner ? " · " + esc(p.change_owner) : ""}${p.plan.locked_at ? " · Plan locked" : ""}</p></div>
         <div class="actions"><a class="button" href="#/project/${p.id}/edit">Edit project</a></div></div>
       <section aria-label="Environments" class="pipeline">${ENVS.map(e => {
         const info = data.envs[e];

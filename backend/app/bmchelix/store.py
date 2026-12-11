@@ -180,6 +180,7 @@ COLUMNS = (
     ("use_cases", "change_details", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "plan", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "onprem_services", "TEXT NOT NULL DEFAULT '[]'"),
+    ("projects", "jira_feature", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
