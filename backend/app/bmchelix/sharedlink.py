@@ -121,7 +121,8 @@ def for_env(endpoints, env):
     plain = [e for e in endpoints if not names(e)]
     if plain:
         return plain, ("" if len(plain) == 1 else f"{len(plain)} VPCs here name no environment; tag or name them with the environment (dev, stage, mtf, prod).")
-    return [], f"No VPC in this account is named or tagged for {ENV_WORDS[env][0]}."
+    seen = "; ".join(f"{e.get('vpc_id') or 'no VPC'} ({e.get('endpoint_service_name')}) named for {', '.join(sorted(names(e))) or 'no environment'}" for e in endpoints)
+    return [], f"No VPC in this account is named or tagged for {ENV_WORDS[env][0]}. In this account: {seen}."
 
 
 def _endpoint_services(db, account_id, region):

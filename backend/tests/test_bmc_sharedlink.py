@@ -119,6 +119,12 @@ class SharedLinkTest(unittest.TestCase):
         self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "dev")[0]], ["a"])
         self.assertEqual([e["vpc_id"] for e in sharedlink.for_env(eps, "stage")[0]], ["b"])
 
+    def test_the_note_says_what_the_account_does_have(self):
+        eps = [{"vpc_id": "vpc-1", "endpoint_service_name": "vpce-svc-1", "hints": "work-spm-edge"}]
+        found, note = sharedlink.for_env(eps, "stage")
+        self.assertEqual(found, [])
+        self.assertIn("vpc-1 (vpce-svc-1) named for dev", note)
+
     def test_prod_shows_only_prod_and_mtf_only_mtf(self):
         eps = [{"vpc_id": "p", "hints": "mc-prod-vpc"}, {"vpc_id": "m", "hints": "mc-mtf-vpc"}, {"vpc_id": "pm", "hints": "mc-prod-mtf-vpc"},
                {"vpc_id": "u", "hints": "shared-vpc"}]
