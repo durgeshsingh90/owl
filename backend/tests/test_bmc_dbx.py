@@ -30,15 +30,12 @@ class DbxTest(unittest.TestCase):
         text = [str(c.value) for row in dbx.build(PROJECT, "stage")[0]["AWS account to Databricks SaaS"].iter_rows() for c in row if c.value]
         self.assertEqual(text.count("-"), 5)  # the VPC (not set on this stage account) and the four destination values
 
-    def test_dev_is_fixed_and_a_typed_url_wins(self):
-        self.assertEqual(dbx.pick({**PROJECT, "dbx": {}}, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")
-        typed = {**PROJECT, "dbx": {"stage": {"url": "x.cloud.databricks.com", "service": "vpce-svc-1"}}}
-        v = dbx.pick(typed, "stage")
-        self.assertEqual((v["url"], v["port"], v["service"]), ("https://x.cloud.databricks.com", "443", "com.amazonaws.vpce.eu-west-1.vpce-svc-1"))
-
-    def test_the_projects_own_service_wins(self):
-        project = {**PROJECT, "dbx": {"stage": {"url": "x.cloud.databricks.com", "service": "vpce-svc-abc"}}}
-        self.assertEqual(dbx.pick(project, "stage")["service"], "com.amazonaws.vpce.eu-west-1.vpce-svc-abc")
+    def test_details_are_built_in_and_not_editable(self):
+        v = dbx.pick({**PROJECT, "dbx": {}}, "dev")
+        self.assertEqual((v["url"], v["service"]), ("https://scs-dev-tasdbx.cloud.databricks.com", "com.amazonaws.vpce.us-east-1.vpce-svc-09143d1e626de2f04"))
+        typed = {**PROJECT, "dbx": {"dev": {"url": "evil.example.com", "service": "vpce-svc-x"}, "stage": {"url": "x.cloud.databricks.com", "service": "vpce-svc-1"}}}
+        self.assertEqual(dbx.pick(typed, "dev")["url"], v["url"])  # what a project holds is ignored
+        self.assertEqual(dbx.pick(typed, "stage")["url"], "")
 
     def test_sheet_and_endpoints(self):
         wb, _ = dbx.build(PROJECT, "dev")

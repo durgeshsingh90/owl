@@ -281,12 +281,6 @@
             </fieldset>
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Dev's details are built in. For Stage, MTF and Prod, type the workspace URL (and the endpoint service when it is not the us-east-1 one); until then they show a dash.</p></div></div>
-            ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Workspace URL</th><th>VPC endpoint service (optional)</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
-              <td><input type="text" data-dbx="${e}" data-key="url" value="${esc((state.dbx[e] || {}).url || "")}" placeholder="https://scs-dev-tasdbx.cloud.databricks.com" aria-label="${esc(ENV_LABEL[e])} Databricks workspace URL"></td>
-              <td><input type="text" class="mono" data-dbx="${e}" data-key="service" value="${esc((state.dbx[e] || {}).service || "")}" placeholder="vpce-svc-… or com.amazonaws.vpce.<region>.vpce-svc-…" aria-label="${esc(ENV_LABEL[e])} Databricks endpoint service"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}
-          </section>
-
           <section class="card"><div class="card-head"><div><h2>User authenticated access</h2><p>For the firewall access request form (UC-10): the AD group and the destination .sep record per environment. The destination IPs come from nslookup on that record; the port is 443 and the protocol TCP.</p></div></div>
             ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>AD user group name</th><th>Destination .sep record</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
               <td><input type="text" class="mono" data-uaa="${e}" data-key="ad_group" value="${esc((state.uaa[e] || {}).ad_group || "")}" placeholder="fw-group-107703-nonp-stbcon" aria-label="${esc(ENV_LABEL[e])} AD group"></td>
@@ -406,7 +400,6 @@
       form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
       form.querySelectorAll("[data-da]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.da][el.dataset.key] = el.value; }));
       form.querySelectorAll("[data-uaa]").forEach(el => el.addEventListener("input", () => { (state.uaa[el.dataset.uaa] = state.uaa[el.dataset.uaa] || {})[el.dataset.key] = el.value; }));
-      form.querySelectorAll("[data-dbx]").forEach(el => el.addEventListener("input", () => { (state.dbx[el.dataset.dbx] = state.dbx[el.dataset.dbx] || {})[el.dataset.key] = el.value; }));
       form.querySelectorAll("[data-daserv]").forEach(el => el.addEventListener("change", () => {
         const d = state.deployable_assets[+el.dataset.daserv]; d.services = d.services || {};
         if (el.checked) d.services[el.dataset.serv] = el.dataset.serv === "DCaaS" ? "443" : (d.services[el.dataset.serv] || ""); else delete d.services[el.dataset.serv]; render(); }));

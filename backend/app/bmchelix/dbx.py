@@ -32,7 +32,7 @@ def service_of(region, override):
 def pick(project, env):
     notes = []
     acct = next((a for a in project.get("cloud_accounts", []) if a["env"] == env and a["cloud"] == "aws"), None) or {}
-    mine = (project.get("dbx") or {}).get(env) or {}
+    mine = {}  # fixed values only: whatever a project holds under dbx is ignored
     region = acct.get("region", "")
     if not acct.get("account_id"):
         notes.append("No AWS account is set for this environment on the project.")
@@ -43,7 +43,7 @@ def pick(project, env):
     url = url_of(mine.get("url") or WORKSPACE_URL.get(env))
     service = service_of(region, mine.get("service")) if (known or mine.get("service")) else ""
     if not url:
-        notes.append("Databricks destination details for this environment are not set yet; add them under Databricks on the project.")
+        notes.append("Databricks destination details for this environment are not set yet; they are built into OWL, not typed per project.")
     elif not service:
         notes.append(f"No Databricks endpoint service known for region {region or '(not set)'}; add it under Databricks on the project.")
     return {"account_id": acct.get("account_id", ""), "vpc_id": acct.get("network_id", ""), "region": str(region).upper(),
