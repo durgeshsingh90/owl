@@ -106,6 +106,12 @@ class CentralVpcTest(unittest.TestCase):
             # all four named for dev and none tagged with the project: no guess
             self.assertEqual(ingress.choose_central(self.PROJECT, "dev", "9", many, [])[0], [])
 
+    def test_a_picked_centralized_vpc_wins_and_the_account_vpcs_are_offered(self):
+        two = [{"vpc_id": "vpc-1", "name": "a", "region": "r"}, {"vpc_id": "vpc-2", "name": "b", "region": "r"}]
+        with patch("app.bmchelix.sharedlink._pins", return_value={"UC-2 central": {"dev": "vpc-2"}}):
+            v = self.run_pick(two)
+        self.assertEqual((v["central_vpc"], v["central_pin"], len(v["central_options"])), ("vpc-2", "vpc-2", 2))
+
     def test_missing_vpc_says_why(self):
         two = [{"vpc_id": "vpc-1", "name": "a", "region": "r"}, {"vpc_id": "vpc-2", "name": "b", "region": "r"}]
         v = self.run_pick(two)

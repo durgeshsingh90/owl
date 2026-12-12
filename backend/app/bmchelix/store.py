@@ -189,6 +189,8 @@ COLUMNS = (
     ("projects", "plan", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "onprem_services", "TEXT NOT NULL DEFAULT '[]'"),
     ("projects", "jira_feature", "TEXT NOT NULL DEFAULT ''"),
+    ("deployable_assets", "port", "TEXT NOT NULL DEFAULT '443'"),  # Mastercard endpoint port the dauuid reaches
+    ("deployable_assets", "flags", "TEXT NOT NULL DEFAULT ''"),  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint (true/false)
     ("projects", "eks_scope", "TEXT NOT NULL DEFAULT '{}'"),  # which tech assets the EKS egress sheet covers
 )
 

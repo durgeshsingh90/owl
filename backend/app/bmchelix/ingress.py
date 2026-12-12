@@ -100,23 +100,28 @@ def pick(project, env):
                 eps = [e for e in eps if e.get("record_names")]
     profile = f"{CENTRAL_BASE}-{sharedlink.ACCOUNT_OF_ENV[env]}"
     known = next((a for a in inventory.aws_accounts()["accounts"] if (a.get("profile") or "").lower() == profile), None)
-    central_account, central_vpc = "", ""
+    central_account, central_vpc, central_options, central_pin = "", "", [], ""
     if known is None:
         notes.append(f"{profile} is not in AWS Inventory.")
     else:
         central_account = known["account_id"]
         vpcs = inventory.aws_networks(central_account)
-        chosen, how = choose_central(project, env, central_account, vpcs, eps)
+        central_options = vpcs
+        central_pin = ((sharedlink._pins().get("UC-2 central") or {}).get(env, ""))
+        if central_pin:  # a VPC picked in the page wins over every rule
+            chosen, how = [{"vpc_id": central_pin, "name": ""}], ""
+        else:
+            chosen, how = choose_central(project, env, central_account, vpcs, eps)
         central_vpc = sharedlink._first(v["vpc_id"] for v in chosen)
         if not vpcs:
             notes.append(f"AWS Inventory has no VPC for {profile} (account {central_account}); sync that account.")
         elif not chosen:
             notes.append(f"{profile} has {len(vpcs)} VPCs and none can be tied to this project (no VPC endpoint to its service, and none "
-                         f"tagged with its account, asset or deployable asset ids). Tag the centralized VPC with one of them.")
+                         f"tagged with its account, asset or deployable asset ids). Pick it under Use VPC, or tag the centralized VPC with one of them.")
         elif how:
             notes.append(f"Centralized VPC chosen because {how}.")
     first = sharedlink._first
-    return {"central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
+    return {"central_options": central_options, "central_pin": central_pin, "central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
             "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),
             "nlb": first(e.get("lb_dns") for e in eps), "service_id": first(e.get("endpoint_service_name") for e in eps),
             "port": first(p for e in eps for p in e.get("ports", [])), "notes": notes}

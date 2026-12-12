@@ -39,6 +39,8 @@ class DeployableAsset(BaseModel):
     tech_asset: str = Field("", max_length=200)  # the asset id of the tech asset it belongs to
     name: str = Field("", max_length=300)
     uuid: str = Field("", max_length=100)  # the dauuid
+    port: str = Field("443", max_length=100)  # Mastercard endpoint port (port on which the destination is listening)
+    flags: dict[str, bool] = Field(default_factory=dict)  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint; missing: the sheet's defaults
 
 
 class EksScope(BaseModel):
@@ -246,8 +248,16 @@ def load_project(db, project_id):
     project["plan"] = json.loads(project.get("plan") or "{}")
     project["tech_assets"] = [dict(r) for r in db.execute(
         "SELECT asset_id, name, owner, uuid, tat FROM tech_assets WHERE project_id = ? ORDER BY position", (project_id,))]
-    project["deployable_assets"] = [dict(r) for r in db.execute(
-        "SELECT tech_asset, name, uuid FROM deployable_assets WHERE project_id = ? ORDER BY position", (project_id,))]
+    from app.bmchelix import eksegress
+
+    project["deployable_assets"] = []
+    for r in db.execute("SELECT tech_asset, name, uuid, port, flags FROM deployable_assets WHERE project_id = ? ORDER BY position", (project_id,)):
+        try:
+            saved = json.loads(r["flags"] or "{}")
+        except ValueError:
+            saved = {}
+        project["deployable_assets"].append({"tech_asset": r["tech_asset"], "name": r["name"], "uuid": r["uuid"],
+                                             "port": r["port"] or eksegress.PORT, "flags": eksegress.flags_of(saved)})
     try:
         scope = json.loads(project.get("eks_scope") or "{}")
     except ValueError:
@@ -325,8 +335,11 @@ def write_project(db, project_id, value: ProjectIn):
     db.execute("DELETE FROM deployable_assets WHERE project_id = ?", (project_id,))
     for i, da in enumerate(value.deployable_assets):
         if da.name.strip() or da.uuid.strip():
-            db.execute("INSERT INTO deployable_assets (project_id, position, tech_asset, name, uuid) VALUES (?,?,?,?,?)",
-                       (project_id, i, da.tech_asset.strip(), da.name.strip(), da.uuid.strip()))
+            from app.bmchelix import eksegress
+
+            db.execute("INSERT INTO deployable_assets (project_id, position, tech_asset, name, uuid, port, flags) VALUES (?,?,?,?,?,?,?)",
+                       (project_id, i, da.tech_asset.strip(), da.name.strip(), da.uuid.strip(), da.port.strip() or eksegress.PORT,
+                        json.dumps(eksegress.flags_of(da.flags))))
     db.execute("DELETE FROM cloud_accounts WHERE project_id = ?", (project_id,))
     seen = set()
     for account in value.cloud_accounts:
@@ -740,7 +753,7 @@ def shared_links_pin(value: PinIn):
     """Pick the VPC a shared service uses in one environment (empty: guess from names again)."""
     from app.bmchelix import sharedlink
 
-    if value.env not in catalog.ENVS or value.service not in {d["name"] for d in sharedlink.DEFAULTS}:
+    if value.env not in catalog.ENVS or value.service not in {d["name"] for d in sharedlink.DEFAULTS} | {"UC-2 central"}:
         raise HTTPException(404, "Unknown shared service or environment.")
     store.ensure()
     sharedlink.pin(value.service, value.env, value.vpc_id.strip())

@@ -13,7 +13,13 @@ TITLE = "Egress Connectivity from new dauuid through fine grain network policy"
 HOSTING = {"dev": "non-p", "stage": "non-p", "mtf": "prod", "prod": "prod"}
 # The sheet's defaults: the Mastercard endpoint port and the three flags (the sheet says "default value is false").
 PORT = "443"
-FLAGS = (("vpcEndpoints", "TRUE"), ("s3GatewayEndpoint", "TRUE"), ("dynamoDbGatewayEndpoint", "FALSE"))
+FLAGS = (("vpcEndpoints", True), ("s3GatewayEndpoint", True), ("dynamoDbGatewayEndpoint", False))
+
+
+def flags_of(saved):
+    """The three flags of a deployable asset as booleans: what was saved, else the sheet's default."""
+    saved = saved or {}
+    return {name: bool(saved.get(name, default)) for name, default in FLAGS}
 
 
 def selected_assets(project):
@@ -74,7 +80,7 @@ def pick(project, env):
         if why:
             notes.append(why)
         blocks.append({"asset_id": a.get("asset_id", ""), "name": a.get("name", ""), "assetuuid": a.get("uuid", ""), "cluster": cluster,
-                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", "")} for d in daus]})
+                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", ""), "port": d.get("port") or PORT, "flags": flags_of(d.get("flags"))} for d in daus]})
     return {"hosting": HOSTING[env], "app_env": catalog.ENV_LABELS[env], "region": (region or "").upper(), "account_id": account,
             "blocks": blocks, "notes": list(dict.fromkeys(notes))}
 
@@ -133,7 +139,7 @@ def build(project, env):
         pairs([("Hosting env", v["hosting"]), ("Application env", v["app_env"]), ("Region", v["region"]), ("Eks Cluster Name", b["cluster"]),
                ("Assetuuid", b["assetuuid"]), ("Account ID", v["account_id"])])
         row += 2
-        daus = b["daus"] or [{"name": "", "uuid": ""}]
+        daus = b["daus"] or [{"name": "", "uuid": "", "port": PORT, "flags": flags_of(None)}]
         top = row
         ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
         ws.cell(row, 2, "For Egress connectivity from DAUUID to Components outside EKS").font = Font(bold=True, size=13)
@@ -145,7 +151,7 @@ def build(project, env):
         row += 1
         for d in daus:
             ws.cell(row, 2, dash(d["uuid"])).font = Font(size=13)
-            ws.cell(row, 3, PORT).font = Font(size=13)
+            ws.cell(row, 3, d["port"]).font = Font(size=13)
             ws.cell(row, 3).alignment = Alignment(horizontal="right")
             expected[(ws.title, f"B{row}")] = dash(d["uuid"])
             row += 1
@@ -161,9 +167,9 @@ def build(project, env):
         row += 1
         for d in daus:
             start = row
-            for flag, val in FLAGS:
+            for flag, _ in FLAGS:
                 ws.cell(row, 3, flag).font = Font(size=13)
-                ws.cell(row, 4, val).font = Font(size=13)
+                ws.cell(row, 4, "TRUE" if d["flags"][flag] else "FALSE").font = Font(size=13)
                 ws.cell(row, 4).alignment = Alignment(horizontal="center")
                 row += 1
             ws.merge_cells(start_row=start, start_column=2, end_row=row - 1, end_column=2)
@@ -174,13 +180,13 @@ def build(project, env):
     for n in v["notes"]:
         ws.cell(row, 2, f"Note: {n}").font = Font(italic=True, color="9C0006")
         row += 1
-    summary.append(["Tech asset", "Assetuuid", "EKS cluster", "Deployable asset", "Dauuid", "Account ID", "Region"])
+    summary.append(["Tech asset", "Assetuuid", "EKS cluster", "Deployable asset", "Dauuid", "Account ID", "Region", "Port", *[f for f, _ in FLAGS]])
     for b in v["blocks"]:
-        for d in b["daus"] or [{"name": "", "uuid": ""}]:
+        for d in b["daus"] or [{"name": "", "uuid": "", "port": PORT, "flags": flags_of(None)}]:
             summary.append([dash(b["name"] or b["asset_id"]), dash(b["assetuuid"]), dash(b["cluster"]), dash(d["name"]), dash(d["uuid"]),
-                            dash(v["account_id"]), dash(v["region"])])
+                            dash(v["account_id"]), dash(v["region"]), d["port"], *["TRUE" if d["flags"][f] else "FALSE" for f, _ in FLAGS]])
     for cell in summary[1]:
         cell.font = Font(bold=True)
-    for col in "ABCDEFG":
+    for col in "ABCDEFGHIJK":
         summary.column_dimensions[col].width = 34
     return wb, expected
