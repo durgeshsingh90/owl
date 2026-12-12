@@ -280,7 +280,7 @@
             </fieldset>
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Each environment's workspace URL. Leave it empty and OWL uses the workspace record already in that account's Route 53, if there is one. The endpoint service is only needed for a region other than us-east-1.</p></div></div>
+          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Dev's details are built in. For Stage, MTF and Prod, type the workspace URL (and the endpoint service when it is not the us-east-1 one); until then they show a dash.</p></div></div>
             ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Workspace URL</th><th>VPC endpoint service (optional)</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
               <td><input type="text" data-dbx="${e}" data-key="url" value="${esc((state.dbx[e] || {}).url || "")}" placeholder="https://scs-dev-tasdbx.cloud.databricks.com" aria-label="${esc(ENV_LABEL[e])} Databricks workspace URL"></td>
               <td><input type="text" class="mono" data-dbx="${e}" data-key="service" value="${esc((state.dbx[e] || {}).service || "")}" placeholder="vpce-svc-… or com.amazonaws.vpce.<region>.vpce-svc-…" aria-label="${esc(ENV_LABEL[e])} Databricks endpoint service"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}

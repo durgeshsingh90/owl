@@ -22,26 +22,19 @@ class DbxTest(unittest.TestCase):
         self.assertEqual(v["service"], "com.amazonaws.vpce.us-east-1.vpce-svc-09143d1e626de2f04")
         self.assertEqual(v["notes"], [])
 
-    def test_missing_values_say_why(self):
-        v = dbx.pick(PROJECT, "stage")
-        self.assertEqual((v["url"], v["service"]), ("", ""))
-        text = " ".join(v["notes"])
-        self.assertIn("No VPC is set", text)
-        self.assertIn("workspace URL", text)
-        self.assertIn("eu-west-1", text)
+    def test_stage_mtf_prod_stay_a_dash_until_given(self):
+        for env in ("stage", "mtf", "prod"):
+            v = dbx.pick(PROJECT, env)
+            self.assertEqual((v["dbx_account"], v["url"], v["port"], v["service"]), ("", "", "", ""), env)
+            self.assertTrue(v["notes"])
+        text = [str(c.value) for row in dbx.build(PROJECT, "stage")[0]["AWS account to Databricks SaaS"].iter_rows() for c in row if c.value]
+        self.assertEqual(text.count("-"), 5)  # the VPC (not set on this stage account) and the four destination values
 
-    def test_the_workspace_url_is_found_in_the_accounts_route53_when_not_typed(self):
-        project = {**PROJECT, "dbx": {}}
-        with patch("app.bmchelix.dbx.workspace_urls", return_value=["scs-stage-tasdbx.cloud.databricks.com"]):
-            self.assertEqual(dbx.pick(project, "stage")["url"], "https://scs-stage-tasdbx.cloud.databricks.com")
-        with patch("app.bmchelix.dbx.workspace_urls", return_value=["a.cloud.databricks.com", "b.cloud.databricks.com"]):
-            v = dbx.pick(project, "stage")
-        self.assertEqual(v["url"], "https://a.cloud.databricks.com\nhttps://b.cloud.databricks.com")
-        self.assertTrue(any("2 Databricks workspace records" in n for n in v["notes"]))
-        with patch("app.bmchelix.dbx.workspace_urls", return_value=[]):
-            self.assertEqual(dbx.pick(project, "stage")["url"], "")
-            self.assertEqual(dbx.pick(project, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")  # the static Dev URL
-        self.assertEqual(dbx.pick(PROJECT, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")  # typed one wins
+    def test_dev_is_fixed_and_a_typed_url_wins(self):
+        self.assertEqual(dbx.pick({**PROJECT, "dbx": {}}, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")
+        typed = {**PROJECT, "dbx": {"stage": {"url": "x.cloud.databricks.com", "service": "vpce-svc-1"}}}
+        v = dbx.pick(typed, "stage")
+        self.assertEqual((v["url"], v["port"], v["service"]), ("https://x.cloud.databricks.com", "443", "com.amazonaws.vpce.eu-west-1.vpce-svc-1"))
 
     def test_the_projects_own_service_wins(self):
         project = {**PROJECT, "dbx": {"stage": {"url": "x.cloud.databricks.com", "service": "vpce-svc-abc"}}}
