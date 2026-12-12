@@ -887,7 +887,7 @@
         const named = (x, f) => f === "account_id" && x && x.account_name ? `<br><small class="muted">${esc(x.account_name)}</small>` : "";  // the account's name under its number
         const src = f => d => d.source ? cell([d.source[f]]) + named(d.source, f) : `<span class="muted">pick a project</span>`;
         const dest = f => d => cell([d.destination[f]]) + named(d.destination, f);
-        const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
+        const eps = f => d => cell((d.destination.endpoints || []).flatMap(x => f === "dns_name" ? String(x[f] || "").split(/,\s*/) : [Array.isArray(x[f]) ? x[f].join(", ") : x[f]]));
         // A safe bet when the names do not say which VPC is which: pick one of the account's VPCs for an environment.
         const pick = d => { const o = d.destination.vpc_options || []; return o.length ? `<select class="vpc-pin" data-service="${esc(svc.key)}" data-env="${d.destination.env}" aria-label="VPC for ${esc(svc.key)} ${esc(data.env_labels[d.destination.env])}"><option value="">Auto (from names)</option>${o.map(v => `<option value="${esc(v.vpc_id)}"${v.vpc_id === d.destination.pinned ? " selected" : ""}>${esc(v.vpc_id)}${v.name ? ` · ${esc(v.name)}` : ""}${v.has_service ? "" : " · no endpoint service"}</option>`).join("")}</select>` : `<span class="muted">—</span>`; };
         const notes = cols.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
@@ -903,7 +903,7 @@
       if (chosen) {
         const ing = await call(`/ingress?project_id=${encodeURIComponent(chosen)}`).catch(() => null);
         if (ing && ing.envs.length) {
-          const icell = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
+          const icell = v => v ? String(v).split(/\n|,\s*/).filter(Boolean).map(x => `<span class="mono copy" data-copy="${esc(x)}" title="Click to copy">${esc(x)}</span>`).join("<br>") : `<span class="muted">-</span>`;
           const irows = (title, items) => `<tr class="group"><th colspan="${ing.envs.length + 1}">${title}</th></tr>` + items.map(([label, f]) =>
             `<tr><th scope="row">${label}</th>${ing.envs.map(e => `<td>${icell(ing.values[e][f])}</td>`).join("")}</tr>`).join("");
           const useRow = e => { const v = ing.values[e], o = v.central_options || []; return o.length ? `<select class="vpc-pin" data-service="UC-2 central" data-env="${e}" aria-label="Use centralized VPC for ${esc(ing.env_labels[e])}"><option value="">Auto</option>${o.map(x => `<option value="${esc(x.vpc_id)}"${x.vpc_id === v.central_pin ? " selected" : ""}>${esc(x.vpc_id)}${x.name ? ` · ${esc(x.name)}` : ""}</option>`).join("")}</select>` : `<span class="muted">-</span>`; };

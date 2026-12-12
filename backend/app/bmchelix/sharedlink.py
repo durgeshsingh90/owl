@@ -260,6 +260,14 @@ def _first(values):
     return ", ".join(dict.fromkeys(str(v) for v in values if v not in (None, "", [])))
 
 
+def _lines(values):
+    """Distinct values, one per line (a cell in the sheet holds one URL on each line)."""
+    out = []
+    for v in values:
+        out += [x.strip() for x in str(v or "").replace("\n", ",").split(",") if x.strip()]
+    return "\n".join(dict.fromkeys(out))
+
+
 def workbook(project, env, services):
     """The connectivity workbook for one environment as .xlsx bytes. Sheet "Summary" lists every connectivity in one
     table; sheet "AWS account to account connecti…" has, for each shared service, a Connectivity heading, a Source table
@@ -321,7 +329,7 @@ def workbook(project, env, services):
         source_items = [("AWS account no,", src.get("account_id", "")), ("VPC id (env)", src.get("vpc_id", "")),
                         ("Region", str(src.get("region", "")).upper())]
         dest_items = [("AWS account no", dst.get("account_id", "")), ("VPC id (env)", _first(x["vpc_id"] for x in eps)),
-                      ("DNS name/URL", _first(x["dns_name"] for x in eps)),
+                      ("DNS name/URL", _lines(x["dns_name"] for x in eps)),
                       ("Destination Ports", _first(p for x in eps for p in x["ports"])),
                       ("VPC endpoint service name", _first(x["endpoint_service_name"] for x in eps))]
         table("Source", source_items)

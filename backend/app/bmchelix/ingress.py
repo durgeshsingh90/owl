@@ -152,7 +152,7 @@ def pick(project, env):
             notes.append(f"Centralized VPC chosen because {how}.")
     first = sharedlink._first
     return {"central_options": central_options, "central_pin": central_pin, "central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
-            "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),
+            "dns": sharedlink._lines(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),
             "nlb": first(e.get("lb_dns") for e in eps), "service_id": first(e.get("endpoint_service_name") for e in eps),
             "port": first(p for e in eps for p in e.get("ports", [])), "notes": notes}
 
