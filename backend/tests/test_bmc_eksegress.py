@@ -65,7 +65,7 @@ class FlagsTest(unittest.TestCase):
         with patch("app.bmchelix.eksegress.clusters", return_value=CLUSTERS):
             ws = eksegress.build(project, "dev")[0]["Connectivity between dauuid's"]
         cells = {c.value for row in ws.iter_rows() for c in row if c.value}
-        self.assertIn("443\nAKMS: 9443\nDCaaS: -", cells)
+        self.assertIn("443\nAKMS: 9443\nDCaaS attestation: 443", cells)
         rows = {r[2].value: r[3].value for r in ws.iter_rows() if r[2].value in {"vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"}}
         self.assertEqual(rows, {"vpcEndpoints": "FALSE", "s3GatewayEndpoint": "TRUE", "dynamoDbGatewayEndpoint": "TRUE"})
         self.assertEqual(eksegress.flags_of(None), {"vpcEndpoints": True, "s3GatewayEndpoint": True, "dynamoDbGatewayEndpoint": False})

@@ -17,16 +17,18 @@ FLAGS = (("vpcEndpoints", True), ("s3GatewayEndpoint", True), ("dynamoDbGatewayE
 
 
 EXTRA_SERVICES = ("AKMS", "DCaaS")  # when a dauuid uses one, its own port goes on the sheet too
+LABELS = {"AKMS": "AKMS", "DCaaS": "DCaaS attestation"}
+FIXED_PORTS = {"DCaaS": "443"}  # DCaaS attestation always uses 443; AKMS has its own port
 
 
 def services_of(saved):
     """The extra services a deployable asset uses, with their port (empty until it is known)."""
-    return {k: str(v or "").strip() for k, v in (saved or {}).items() if k in EXTRA_SERVICES}
+    return {k: FIXED_PORTS.get(k) or str(v or "").strip() for k, v in (saved or {}).items() if k in EXTRA_SERVICES}
 
 
 def ports_text(dau):
     """The Mastercard endpoint ports of a dauuid: 443 always, and the AKMS / DCaaS port when it uses them."""
-    lines = [PORT] + [f"{k}: {v or '-'}" for k, v in services_of(dau.get("services")).items()]
+    lines = [PORT] + [f"{LABELS[k]}: {v or '-'}" for k, v in services_of(dau.get("services")).items()]
     return "\n".join(lines)
 
 
