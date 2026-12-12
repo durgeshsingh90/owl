@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS tech_assets (
     uuid TEXT NOT NULL DEFAULT '',
     tat TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS deployable_assets (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    tech_asset TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    uuid TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS cloud_accounts (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -181,6 +189,7 @@ COLUMNS = (
     ("projects", "plan", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "onprem_services", "TEXT NOT NULL DEFAULT '[]'"),
     ("projects", "jira_feature", "TEXT NOT NULL DEFAULT ''"),
+    ("projects", "eks_scope", "TEXT NOT NULL DEFAULT '{}'"),  # which tech assets the EKS egress sheet covers
 )
 
 

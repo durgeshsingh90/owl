@@ -35,6 +35,17 @@ class TechAsset(BaseModel):
     tat: str = Field("", max_length=100)
 
 
+class DeployableAsset(BaseModel):
+    tech_asset: str = Field("", max_length=200)  # the asset id of the tech asset it belongs to
+    name: str = Field("", max_length=300)
+    uuid: str = Field("", max_length=100)  # the dauuid
+
+
+class EksScope(BaseModel):
+    all: bool = True  # every tech asset, or only the ones listed
+    assets: list[str] = Field(default_factory=list, max_length=200)  # asset ids
+
+
 class CloudAccount(BaseModel):
     env: str
     cloud: str
@@ -70,6 +81,8 @@ class ProjectIn(BaseModel):
     shared_services: list[str] = Field(default_factory=list, max_length=50)
     onprem_services: list[str] = Field(default_factory=list, max_length=20)
     tech_assets: list[TechAsset] = Field(default_factory=list, max_length=200)
+    deployable_assets: list[DeployableAsset] = Field(default_factory=list, max_length=1000)
+    eks_scope: EksScope = Field(default_factory=EksScope)
     cloud_accounts: list[CloudAccount] = Field(default_factory=list, max_length=40)
 
     @field_validator("envs")
@@ -233,6 +246,13 @@ def load_project(db, project_id):
     project["plan"] = json.loads(project.get("plan") or "{}")
     project["tech_assets"] = [dict(r) for r in db.execute(
         "SELECT asset_id, name, owner, uuid, tat FROM tech_assets WHERE project_id = ? ORDER BY position", (project_id,))]
+    project["deployable_assets"] = [dict(r) for r in db.execute(
+        "SELECT tech_asset, name, uuid FROM deployable_assets WHERE project_id = ? ORDER BY position", (project_id,))]
+    try:
+        scope = json.loads(project.get("eks_scope") or "{}")
+    except ValueError:
+        scope = {}
+    project["eks_scope"] = {"all": bool(scope.get("all", True)), "assets": list(scope.get("assets") or [])}
     project["cloud_accounts"] = [dict(r) for r in db.execute(
         "SELECT env, cloud, account_id, account_name, region, network_id, source FROM cloud_accounts WHERE project_id = ?",
         (project_id,))]
@@ -281,7 +301,8 @@ def write_project(db, project_id, value: ProjectIn):
     stamp = store.now()
     if value.use_case and not db.execute("SELECT 1 FROM use_cases WHERE code = ?", (value.use_case,)).fetchone():
         raise HTTPException(400, f"Unknown use case {value.use_case}.")
-    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts"})
+    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts", "deployable_assets", "eks_scope"})
+    fields["eks_scope"] = json.dumps(value.eks_scope.model_dump())
     fields["zones"] = [z.model_dump() for z in value.zones]
     for field in JSON_FIELDS:
         fields[field] = json.dumps(fields[field])
@@ -301,6 +322,11 @@ def write_project(db, project_id, value: ProjectIn):
             db.execute("INSERT INTO tech_assets (project_id, position, asset_id, name, owner, uuid, tat) VALUES (?,?,?,?,?,?,?)",
                        (project_id, i, asset.asset_id.strip(), asset.name.strip(), asset.owner.strip(),
                         asset.uuid.strip(), asset.tat.strip()))
+    db.execute("DELETE FROM deployable_assets WHERE project_id = ?", (project_id,))
+    for i, da in enumerate(value.deployable_assets):
+        if da.name.strip() or da.uuid.strip():
+            db.execute("INSERT INTO deployable_assets (project_id, position, tech_asset, name, uuid) VALUES (?,?,?,?,?)",
+                       (project_id, i, da.tech_asset.strip(), da.name.strip(), da.uuid.strip()))
     db.execute("DELETE FROM cloud_accounts WHERE project_id = ?", (project_id,))
     seen = set()
     for account in value.cloud_accounts:
@@ -745,6 +771,43 @@ def shared_links_export(project_id: int, env: str):
     except Exception as error:  # noqa: BLE001 - say what failed instead of saving an error page as a file
         raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
     return Response(book, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/eks-egress")
+def eks_egress(project_id: int):
+    """UC-5: per environment of the project, what the EKS egress sheet carries, for the tech assets it uses."""
+    from app.bmchelix import eksegress
+
+    store.ensure()
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    envs = [e for e in catalog.ENVS if any(a["env"] == e and a["cloud"] == "aws" for a in project.get("cloud_accounts", []))]
+    return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]}, "envs": envs, "env_labels": catalog.ENV_LABELS,
+            "scope": project["eks_scope"], "values": {e: eksegress.pick(project, e) for e in envs}}
+
+
+@router.get("/eks-egress/export")
+def eks_egress_export(project_id: int, env: str):
+    """The UC-5 egress sheet (.xlsx) of one environment, built on the spot."""
+    from app.bmchelix import eksegress
+
+    store.ensure()
+    if env not in catalog.ENVS:
+        raise HTTPException(404, "Unknown environment.")
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    try:
+        wb, _ = eksegress.build(project, env)
+        buf = io.BytesIO()
+        wb.save(buf)
+    except ImportError as error:
+        raise HTTPException(500, "Excel export needs the openpyxl package: in the owl folder run "
+                                 "backend/.venv/bin/pip install openpyxl, then restart OWL.") from error
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} UC-5 EKS egress").strip() + ".xlsx"
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

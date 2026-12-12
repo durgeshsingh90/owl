@@ -10,6 +10,32 @@ TITLE = "From outside AWS(Mastercard datacenter, F5, data bricks, etc) to AWS ac
 OUTCOME = ("Create VPC endpoint  in Centralized VPC", "Create centralized NLB", "Create R53 records in Centralized VPC")
 
 
+def _vpc_of_endpoint(account, eps):
+    """The centralized VPC that already holds a VPC endpoint to the application's endpoint service, if one exists."""
+    ids = {e.get("endpoint_service_name") for e in eps if e.get("endpoint_service_name")} | {e.get("service_full_name") for e in eps if e.get("service_full_name")}
+    if not ids:
+        return []
+    db, _ = inventory._aws_db()
+    if db is None:
+        return []
+    from contextlib import closing
+    import json
+    found = set()
+    with closing(db):
+        try:
+            rows = db.execute("SELECT vpc_id, data FROM resources WHERE account_id = ? AND type = 'ec2/vpc_endpoints'", (account,)).fetchall()
+        except Exception:  # noqa: BLE001
+            return []
+    for r in rows:
+        try:
+            name = json.loads(r["data"] or "{}").get("ServiceName", "")
+        except ValueError:
+            continue
+        if name and any(i and (name == i or name.endswith(f".{i}") or name.endswith(i)) for i in ids):
+            found.add(r["vpc_id"])
+    return [{"vpc_id": v, "name": ""} for v in sorted(x for x in found if x)]
+
+
 def pick(project, env):
     """The values for one environment, and notes about whatever could not be found."""
     notes = []
@@ -39,10 +65,13 @@ def pick(project, env):
         central_account = known["account_id"]
         vpcs = inventory.aws_networks(central_account)
         named = [v for v in vpcs if env in sharedlink.env_in(str(v["name"]).lower())]
-        chosen = named or (vpcs if len(vpcs) == 1 else [])
+        chosen = named or _vpc_of_endpoint(central_account, eps) or (vpcs if len(vpcs) == 1 else [])
         central_vpc = sharedlink._first(v["vpc_id"] for v in chosen)
-        if vpcs and not chosen:
-            notes.append(f"{profile} has {len(vpcs)} VPCs and none is named for {env}; name or tag the centralized VPC.")
+        if not vpcs:
+            notes.append(f"AWS Inventory has no VPC for {profile} (account {central_account}); sync that account.")
+        elif not chosen:
+            seen = "; ".join(f"{v['vpc_id']} ({v['name'] or 'no name'})" for v in vpcs)
+            notes.append(f"{profile} has {len(vpcs)} VPCs and none is named for {env}: {seen}. Name or tag the centralized VPC.")
     first = sharedlink._first
     return {"central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
             "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),

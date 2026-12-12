@@ -142,6 +142,11 @@ def generate(project, env, plan, use_case, settings, work_items):
 
         wb, expected = ingress.build(project, env)
         used = ""
+    elif use_case and use_case.get("code") == "UC-5":  # EKS fine-grained policy: the egress sheet per tech asset and dauuid
+        from app.bmchelix import eksegress
+
+        wb, expected = eksegress.build(project, env)
+        used = ""
     else:
         wb, expected = _default_workbook(values, project, env, work_items)
         used = ""

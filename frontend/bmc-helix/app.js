@@ -104,7 +104,7 @@
   const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "", jira_feature: "",
     use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
     envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
-    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], cloud_accounts: [], onprem_services: []});
+    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], deployable_assets: [], eks_scope: {all: true, assets: []}, cloud_accounts: [], onprem_services: []});
 
   let awsAccounts = null;
   const networks = {};
@@ -124,6 +124,8 @@
     let project = blankProject();
     if (projectId) project = (await call(`/projects/${projectId}`)).project;
     const state = JSON.parse(JSON.stringify(project));
+    if (!state.deployable_assets) state.deployable_assets = [];
+    if (!state.eks_scope) state.eks_scope = {all: true, assets: []};
     state.onprem_services = state.onprem_services || [];
     // What is typed is kept in this browser until it is saved, so a reload or a closed tab loses nothing.
     const draftKey = `bmc-helix:draft:${projectId || "new"}`, base = project.updated_at || "";
@@ -258,6 +260,21 @@
               <td><button type="button" class="link-button" data-remove-asset="${i}" aria-label="Remove tech asset ${i + 1}">Remove</button></td></tr>`).join("")}</tbody></table></div>
           </section>
 
+          <section class="card"><div class="card-head"><div><h2>Deployable assets</h2><p>Program › product › tech asset › deployable asset. Each deployable asset (dauuid) belongs to one tech asset.</p></div>
+            <button type="button" class="button small" id="add-da">Add deployable asset</button></div>
+            ${state.deployable_assets.length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>UUID (dauuid)</th><th><span class="sr">Remove</span></th></tr></thead>
+            <tbody>${state.deployable_assets.map((d, i) => `<tr>
+              <td><select data-da="${i}" data-key="tech_asset" aria-label="Deployable asset ${i + 1} tech asset"><option value="">Pick a tech asset</option>${state.tech_assets.filter(a => a.asset_id).map(a => `<option value="${esc(a.asset_id)}"${a.asset_id === d.tech_asset ? " selected" : ""}>${esc(a.asset_id)}${a.name ? ` · ${esc(a.name)}` : ""}</option>`).join("")}</select></td>
+              <td><input type="text" data-da="${i}" data-key="name" value="${esc(d.name)}" aria-label="Deployable asset ${i + 1} name"></td>
+              <td><input type="text" class="mono" data-da="${i}" data-key="uuid" value="${esc(d.uuid)}" aria-label="Deployable asset ${i + 1} UUID" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></td>
+              <td><button type="button" class="link-button" data-remove-da="${i}">Remove</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">None yet.</p>`}
+            <fieldset style="margin-top:12px"><legend>EKS egress (UC-5) covers</legend><div class="toggles">
+              <label><input type="radio" name="eks_all" value="1"${state.eks_scope.all ? " checked" : ""}> All tech assets</label>
+              <label><input type="radio" name="eks_all" value="0"${state.eks_scope.all ? "" : " checked"}> Only the ones I tick (one or several)</label></div>
+              ${state.eks_scope.all ? "" : `<div class="toggles" style="margin-top:6px">${state.tech_assets.filter(a => a.asset_id).map(a => `<label><input type="checkbox" data-eks="${esc(a.asset_id)}"${state.eks_scope.assets.includes(a.asset_id) ? " checked" : ""}> ${esc(a.asset_id)}${a.name ? ` · ${esc(a.name)}` : ""}</label>`).join("") || '<span class="muted">Give the tech assets an Asset ID first.</span>'}</div>`}
+            </fieldset>
+          </section>
+
           <section class="card"><h2>Scope</h2>
             <fieldset><legend>Environments involved</legend><div class="toggles">${ENVS.map(e =>
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
@@ -369,6 +386,12 @@
         } else if (row.cloud === "aws" && el.dataset.key === "region") { row.network_id = ""; render(); }
       }));
       form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
+      form.querySelectorAll("[data-da]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.da][el.dataset.key] = el.value; }));
+      form.querySelectorAll("[data-remove-da]").forEach(el => el.addEventListener("click", () => { state.deployable_assets.splice(+el.dataset.removeDa, 1); render(); }));
+      $("#add-da").addEventListener("click", () => { state.deployable_assets.push({tech_asset: state.tech_assets.length === 1 ? state.tech_assets[0].asset_id : "", name: "", uuid: ""}); render(); });
+      form.querySelectorAll("[name=eks_all]").forEach(el => el.addEventListener("change", () => { state.eks_scope.all = el.value === "1"; render(); }));
+      form.querySelectorAll("[data-eks]").forEach(el => el.addEventListener("change", () => {
+        const set = new Set(state.eks_scope.assets); el.checked ? set.add(el.dataset.eks) : set.delete(el.dataset.eks); state.eks_scope.assets = [...set]; }));
       $("#add-asset").addEventListener("click", () => { state.tech_assets.push({asset_id: "", name: "", owner: "", uuid: "", tat: ""}); render(); });
       markMissing();
       form.addEventListener("submit", async event => {
@@ -784,12 +807,37 @@
     const folded = code => { try { return localStorage.getItem(`bmc-fold-${code}`) === "1"; } catch (e) { return false; } };
     const fold = (code, title, html) => html ? `<details class="uc-fold" data-fold="${esc(code)}" style="margin-top:12px"${folded(code) ? "" : " open"}><summary class="link-button" style="text-decoration:none;font-weight:600">${esc(title)}</summary>${html}</details>` : "";
     let ingressBlock = "";  // UC-2 details, filled by sharedLinksHtml and shown inside the UC-2 card
+    // UC-5: the EKS egress sheet's values per environment for the tech assets the project uses.
+    async function eksHtml() {
+      if (!chosen) return `<p class="muted" style="margin:10px 0 0;font-size:13px">Pick a project at the top to see its UC-5 details here.</p>`;
+      const d = await call(`/eks-egress?project_id=${encodeURIComponent(chosen)}`);
+      if (!d.envs.length) return `<p class="muted" style="margin:10px 0 0;font-size:13px">This project has no AWS account set for any environment.</p>`;
+      const c = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
+      const icon = e => ` <a class="icon-link" href="${API}/eks-egress/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(d.env_labels[e])} to Excel" aria-label="Export ${esc(d.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>`;
+      const head = `<thead><tr><th></th>${d.envs.map(e => `<th>${esc(d.env_labels[e])}${icon(e)}</th>`).join("")}</tr></thead>`;
+      const row = (label, f) => `<tr><th scope="row">${label}</th>${d.envs.map(e => `<td>${f(d.values[e])}</td>`).join("")}</tr>`;
+      const n = Math.max(...d.envs.map(e => d.values[e].blocks.length), 0);
+      const per = [...Array(n).keys()].map(i => {
+        const at = e => d.values[e].blocks[i];
+        const first = d.values[d.envs.find(e => at(e))].blocks[i];
+        return `<tr class="group"><th colspan="${d.envs.length + 1}">Tech asset ${esc(first.asset_id)}${first.name ? ` · ${esc(first.name)}` : ""}</th></tr>`
+          + row("Assetuuid", v => v.blocks[i] ? c(v.blocks[i].assetuuid) : c(""))
+          + row("Eks Cluster Name", v => v.blocks[i] ? c(v.blocks[i].cluster) : c(""))
+          + row("Deployable assets (dauuid)", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + (x.name ? ` <small class="muted">${esc(x.name)}</small>` : "")).join("<br>") : c(""));
+      }).join("");
+      const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
+      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)} · ${d.scope.all ? "all tech assets" : `${d.scope.assets.length} tech asset(s) picked`}</h3>
+        <div class="table-box"><table class="found shared-link">${head}<tbody>
+        ${row("Hosting env", v => c(v.hosting))}${row("Application env", v => c(v.app_env))}${row("Region", v => c(v.region))}${row("Account ID", v => c(v.account_id))}${per}</tbody></table></div>
+        ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${notes.map(esc).join(" · ")}</p>` : ""}</div>`;
+    }
+    const eksBlock = tab === "aws" ? await eksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const cards = tab === "onprem"
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
           <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
           <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
-      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${(u.code === "UC-3" && linksHtml) || (u.code === "UC-2" && ingressBlock) ? " wide" : ""}" id="uc-${esc(u.code)}">
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${(u.code === "UC-3" && linksHtml) || (u.code === "UC-2" && ingressBlock) || (u.code === "UC-5" && eksBlock) ? " wide" : ""}" id="uc-${esc(u.code)}">
           <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
@@ -800,7 +848,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-5" ? fold("UC-5", "EKS egress · tech assets, cluster and deployable assets", eksBlock) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -918,7 +966,7 @@
       } catch (e) { alert(`Could not export: ${e.message}`); }
       delete dl.dataset.busy; dl.style.opacity = "";
     };
-    for (const box of [links, $("#uc-UC-2")]) if (box) box.addEventListener("click", onExport);
+    for (const box of [links, $("#uc-UC-2"), $("#uc-UC-5")]) if (box) box.addEventListener("click", onExport);
     if (links) links.addEventListener("click", async event => {
       const el = event.target.closest("[data-copy]");
       if (!el || el.dataset.busy) return;

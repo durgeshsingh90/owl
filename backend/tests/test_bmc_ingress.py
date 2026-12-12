@@ -80,3 +80,26 @@ class IngressEndpointTest(unittest.TestCase):
             x = c.get("/api/bmc-helix/ingress/export?project_id=1&env=dev")
             self.assertEqual(x.status_code, 200)
             self.assertIn("spreadsheetml", x.headers["content-type"])
+
+
+class CentralVpcTest(unittest.TestCase):
+    PROJECT = {"id": 1, "name": "P", "code": "X", "cloud_accounts": [{"env": "dev", "cloud": "aws", "account_id": "1", "network_id": "vpc-a"}]}
+    ACCOUNTS = {"accounts": [{"account_id": "9", "profile": "mc-centralized-endpoint-service-nonp"}]}
+
+    def run_pick(self, vpcs, via_endpoint=()):
+        eps = [{"vpc_id": "vpc-a", "endpoint_service_name": "vpce-svc-1", "record_names": ["x.sep"]}]
+        with patch("app.bmchelix.sharedlink.endpoint_services", return_value=eps), patch("app.bmchelix.inventory.aws_accounts", return_value=self.ACCOUNTS), \
+                patch("app.bmchelix.inventory.aws_networks", return_value=vpcs), \
+                patch("app.bmchelix.ingress._vpc_of_endpoint", return_value=[{"vpc_id": v, "name": ""} for v in via_endpoint]):
+            return ingress.pick(self.PROJECT, "dev")
+
+    def test_vpc_holding_the_endpoint_is_used_when_no_name_says_the_environment(self):
+        two = [{"vpc_id": "vpc-1", "name": "", "region": "r"}, {"vpc_id": "vpc-2", "name": "", "region": "r"}]
+        self.assertEqual(self.run_pick(two, via_endpoint=["vpc-2"])["central_vpc"], "vpc-2")
+
+    def test_missing_vpc_says_why(self):
+        two = [{"vpc_id": "vpc-1", "name": "a", "region": "r"}, {"vpc_id": "vpc-2", "name": "b", "region": "r"}]
+        v = self.run_pick(two)
+        self.assertEqual(v["central_vpc"], "")
+        self.assertTrue(any("vpc-1 (a); vpc-2 (b)" in n for n in v["notes"]))
+        self.assertTrue(any("has no VPC" in n for n in self.run_pick([])["notes"]))
