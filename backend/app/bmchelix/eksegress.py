@@ -101,19 +101,24 @@ def pick(project, env):
             "blocks": blocks, "notes": list(dict.fromkeys(notes))}
 
 
-def build(project, env):
-    """(workbook, expected cells): sheet "Connectivity between dauuid's" and a Summary sheet."""
+def build(project, env, into=None):
+    """(workbook, expected cells): sheet "Connectivity between dauuid's" and a Summary sheet. With `into` (a workbook), only the
+    egress sheet is added to it (the firewall access request form carries it as its Egress section)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
     label = catalog.ENV_LABELS.get(env, env)
     v = pick(project, env)
     dash = lambda x: x if str(x or "").strip() else "-"  # noqa: E731
-    wb = Workbook()
-    summary = wb.active
-    summary.title = "Summary"
+    wb = into if into is not None else Workbook()
+    if into is None:
+        summary = wb.active
+        summary.title = "Summary"
+    else:
+        summary = Workbook().active  # not kept: the form has no summary sheet
     ws = wb.create_sheet("Connectivity between dauuid's")
-    wb.active = 1
+    if into is None:
+        wb.active = 1
     for col, width in (("A", 4), ("B", 44), ("C", 44), ("D", 40)):
         ws.column_dimensions[col].width = width
     thin, thick = Side(style="thin"), Side(style="medium")
@@ -193,6 +198,19 @@ def build(project, env):
             ws.cell(start, 2, dash(d["uuid"])).font = Font(size=13)
             ws.cell(start, 2).alignment = Alignment(horizontal="center", vertical="center")
         box(top, row - 1, (2, 3, 4))
+        row += 2
+        top = row  # on-prem connectivity: left to fill in by hand, as in the sheet
+        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
+        ws.cell(row, 2, "For Egress connectivity from DAUUID to Components outside EKS(on-prem connectivity)").font = Font(bold=True, size=13)
+        row += 1
+        ws.cell(row, 2, "Dauuid").font = Font(size=13)
+        ws.cell(row, 3, "externalEndpoints").font = Font(size=13)
+        row += 1
+        for d in daus:
+            ws.cell(row, 2, dash(d["uuid"])).font = Font(size=13)
+            ws.cell(row, 3, "-").font = Font(size=13)
+            row += 1
+        box(top, row - 1, (2, 3))
         row += 2
     for n in v["notes"]:
         ws.cell(row, 2, f"Note: {n}").font = Font(italic=True, color="9C0006")

@@ -815,15 +815,14 @@ def uaa_details(project_id: int):
     store.ensure()
     with store.connection() as db:
         project = load_project(db, project_id)
-    envs = [e for e in catalog.ENVS if (project.get("uaa") or {}).get(e, {}).get("ad_group") or (project.get("uaa") or {}).get(e, {}).get("sep")
-            or any(a["env"] == e and a["cloud"] == "aws" for a in project.get("cloud_accounts", []))]
+    envs = list(catalog.ENVS)  # the form is raised for every project, every environment
     return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]}, "envs": envs, "env_labels": catalog.ENV_LABELS,
             "values": {e: uaa.pick(project, e) for e in envs}}
 
 
 @router.get("/uaa/export")
 def uaa_export(project_id: int, env: str):
-    """The UC-10 firewall review form (.xlsx) of one environment, built on the spot."""
+    """The UC-10 firewall access request form (.xlsx) of one environment, built on the spot."""
     from app.bmchelix import uaa
 
     store.ensure()
@@ -840,7 +839,7 @@ def uaa_export(project_id: int, env: str):
                                  "backend/.venv/bin/pip install openpyxl, then restart OWL.") from error
     except Exception as error:  # noqa: BLE001
         raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
-    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} UC-10 user access").strip() + ".xlsx"
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} Firewall access request form").strip() + ".xlsx"
     return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

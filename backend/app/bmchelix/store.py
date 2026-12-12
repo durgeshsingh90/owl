@@ -259,6 +259,8 @@ def ensure():
                            (json.dumps([{"name": n, "team": t} for n, t in steps]), code))
         have = {r["code"] for r in db.execute("SELECT code FROM use_cases")}
         for i, (code, platform, name, desc, also, status, sets, onprem) in enumerate(catalog.USE_CASES):
+            if code in have and code == "UC-10":  # renamed after it was first added
+                db.execute("UPDATE use_cases SET name = ?, description = ? WHERE code = ?", (name, desc, code))
             if code not in have:  # a use case added after this database was made
                 steps = catalog.STEPS.get(code, [])
                 db.execute("INSERT INTO use_cases (code, platform, name, description, also_involves, status, rule_sets, reaches_onprem, position, steps) "

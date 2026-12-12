@@ -287,7 +287,7 @@
               <td><input type="text" class="mono" data-dbx="${e}" data-key="service" value="${esc((state.dbx[e] || {}).service || "")}" placeholder="vpce-svc-… or com.amazonaws.vpce.<region>.vpce-svc-…" aria-label="${esc(ENV_LABEL[e])} Databricks endpoint service"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>User authenticated access</h2><p>For the firewall review form (UC-10): the AD group and the destination .sep record per environment. The destination IPs come from nslookup on that record; the port is 443 and the protocol TCP.</p></div></div>
+          <section class="card"><div class="card-head"><div><h2>User authenticated access</h2><p>For the firewall access request form (UC-10): the AD group and the destination .sep record per environment. The destination IPs come from nslookup on that record; the port is 443 and the protocol TCP.</p></div></div>
             ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>AD user group name</th><th>Destination .sep record</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
               <td><input type="text" class="mono" data-uaa="${e}" data-key="ad_group" value="${esc((state.uaa[e] || {}).ad_group || "")}" placeholder="fw-group-107703-nonp-stbcon" aria-label="${esc(ENV_LABEL[e])} AD group"></td>
               <td><input type="text" class="mono" data-uaa="${e}" data-key="sep" value="${esc((state.uaa[e] || {}).sep || "")}" placeholder="test-stablecoin-security-gateway.test.aws-us-east-1.sep" aria-label="${esc(ENV_LABEL[e])} destination .sep record"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}
@@ -867,10 +867,10 @@
       const icon = e => ` <a class="icon-link" href="${API}/uaa/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(d.env_labels[e])} to Excel" aria-label="Export ${esc(d.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>`;
       const row = (label, f) => `<tr><th scope="row">${label}</th>${d.envs.map(e => `<td>${c(Array.isArray(d.values[e][f]) ? d.values[e][f].join("\n") : d.values[e][f])}</td>`).join("")}</tr>`;
       const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
-      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)} · User Authenticated Access</h3><div class="table-box"><table class="found shared-link">
+      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)} · Firewall access request form</h3><div class="table-box"><table class="found shared-link">
         <thead><tr><th></th>${d.envs.map(e => `<th>${esc(d.env_labels[e])}${icon(e)}</th>`).join("")}</tr></thead><tbody>
         ${row("AD User Group Name", "ad_group")}${row("Destination Name", "destination")}${row("Destination IP (nslookup)", "ips")}${row("Destination Port", "port")}${row("Protocol", "protocol")}${row("Notes", "notes_text")}</tbody></table></div>
-        <p class="muted" style="margin:6px 0 0;font-size:13px">The firewall review form carries three parts, raised together: Connectivity Additions, User Authenticated Access (this) and Connectivity Decom / Removals.</p>
+        <p class="muted" style="margin:6px 0 0;font-size:13px">The firewall access request form is raised for every project and carries Connectivity Additions, User Authenticated Access (this), Connectivity Decom / Removals and the Egress section. The export has all of them; only User Authenticated Access and Egress are filled in for now.</p>
         ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${notes.map(esc).join(" · ")}</p>` : ""}</div>`;
     }
     const uaaBlock = tab === "aws" ? await uaaHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
@@ -907,7 +907,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-10" ? fold("UC-10", "User authenticated access · AD group and .sep record", uaaBlock) : ""}${u.code === "UC-7" ? fold("UC-7", "Databricks connectivity · source VPC and workspace", dbxBlock) : ""}${u.code === "UC-5" ? fold("UC-5", "EKS egress · tech assets, cluster and deployable assets", eksBlock) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-10" ? fold("UC-10", "Firewall access request form · user authenticated access", uaaBlock) : ""}${u.code === "UC-7" ? fold("UC-7", "Databricks connectivity · source VPC and workspace", dbxBlock) : ""}${u.code === "UC-5" ? fold("UC-5", "EKS egress · tech assets, cluster and deployable assets", eksBlock) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>

@@ -51,3 +51,13 @@ class UaaTest(unittest.TestCase):
             x = c.get("/api/bmc-helix/uaa/export?project_id=1&env=dev")
             self.assertEqual(x.status_code, 200)
             load_workbook(io.BytesIO(x.content))
+
+
+class FormTest(unittest.TestCase):
+    def test_form_carries_the_egress_section_and_every_env(self):
+        wb, _ = uaa.build(PROJECT, "dev", lookup=lambda n: (IPS, ""))
+        self.assertIn("Connectivity between dauuid's", wb.sheetnames)
+        self.assertNotIn("Summary", wb.sheetnames)
+        with patch("app.api.bmc_helix.load_project", return_value=PROJECT), patch("app.bmchelix.store.ensure"), \
+                patch("app.bmchelix.uaa.resolve", return_value=(IPS, "")):
+            self.assertEqual(TestClient(app).get("/api/bmc-helix/uaa?project_id=1").json()["envs"], ["dev", "stage", "mtf", "prod"])
