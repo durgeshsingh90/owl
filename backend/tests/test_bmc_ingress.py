@@ -106,6 +106,13 @@ class CentralVpcTest(unittest.TestCase):
             # all four named for dev and none tagged with the project: no guess
             self.assertEqual(ingress.choose_central(self.PROJECT, "dev", "9", many, [])[0], [])
 
+    def test_the_vpc_named_centralized_ingress_from_mastercard_is_used(self):
+        vpcs = [{"vpc_id": "vpc-04201", "name": "omnius-centralized-ingress-from-mastercard", "region": "r"},
+                {"vpc_id": "vpc-072a0", "name": "centralized-ingress-from-mastercard", "region": "r"},
+                {"vpc_id": "vpc-0aaa9", "name": "centralized-egress-to-mastercard", "region": "r"}]
+        with patch("app.bmchelix.ingress._nlb_vpcs", return_value=["vpc-0aaa9"]):
+            self.assertEqual(self.run_pick(vpcs)["central_vpc"], "vpc-072a0")
+
     def test_the_vpc_holding_the_centralized_nlb_is_used(self):
         many = [{"vpc_id": f"vpc-{i}", "name": "x", "region": "r"} for i in range(5)]
         with patch("app.bmchelix.ingress._nlb_vpcs", return_value=["vpc-3"]):

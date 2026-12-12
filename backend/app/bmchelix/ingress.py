@@ -73,10 +73,17 @@ def _nlb_vpcs(account):
     return sorted(found)
 
 
+INGRESS_VPC_NAME = "centralized-ingress-from-mastercard"
+
+
 def choose_central(project, env, account, vpcs, eps):
     """The centralized VPC: the one in the centralized account that holds the centralized NLB (network load balancer) for
     ingress. If several VPCs hold one, the one named for the environment, then the one tagged with the project's own
     ids, then the one that already has a VPC endpoint to the project's endpoint service. Never a guess between several."""
+    # The centralized ingress VPC is named for what it does; "omnius-centralized-ingress-from-mastercard" and the like are other VPCs.
+    exact = [v for v in vpcs if str(v["name"]).strip().lower() == INGRESS_VPC_NAME]
+    if len(exact) == 1:
+        return exact, f"it is the VPC named {INGRESS_VPC_NAME}"
     nlb = [v for v in vpcs if v["vpc_id"] in set(_nlb_vpcs(account))]
     pool, why = (nlb, "it holds the centralized NLB") if nlb else (vpcs, "")
     if len(pool) == 1:
