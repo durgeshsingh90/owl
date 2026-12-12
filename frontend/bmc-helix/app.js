@@ -775,6 +775,7 @@
           <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label></div></fieldset>`;
     }
 
+    let ingressBlock = "";  // UC-2 details, filled by sharedLinksHtml and shown inside the UC-2 card
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const cards = tab === "onprem"
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
@@ -791,7 +792,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-3" ? linksHtml : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? linksHtml : ""}${u.code === "UC-2" ? ingressBlock : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -835,7 +836,7 @@
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}</div>`;
       };
       // UC-2: the same values the UC-2 sheet carries, per environment of the chosen project.
-      let ingressHtml = "";
+      let ingressHtml = `<p class="muted" style="margin:10px 0 0;font-size:13px">Pick a project under AWS › Shared services to see its UC-2 details here.</p>`;
       if (chosen) {
         const ing = await call(`/ingress?project_id=${encodeURIComponent(chosen)}`).catch(() => null);
         if (ing && ing.envs.length) {
@@ -843,18 +844,19 @@
           const irows = (title, items) => `<tr class="group"><th colspan="${ing.envs.length + 1}">${title}</th></tr>` + items.map(([label, f]) =>
             `<tr><th scope="row">${label}</th>${ing.envs.map(e => `<td>${icell(ing.values[e][f])}</td>`).join("")}</tr>`).join("");
           const inotes = [...new Set(ing.envs.flatMap(e => ing.values[e].notes))];
-          ingressHtml = `<div class="svc-box" id="uc2-details"><h3>UC-2 · Ingress (outside AWS to AWS account, centralized NLB / PrivateLink)</h3>
+          ingressHtml = `<div class="svc-box" id="uc2-details" style="margin-top:10px"><h3>Details for ${esc(ing.project.code)}</h3>
             <div class="table-box"><table class="found shared-link"><thead><tr><th></th>${ing.envs.map(e => `<th>${esc(ing.env_labels[e])}${exportIcon(e).replace("/shared-links/export", "/ingress/export")}</th>`).join("")}</tr></thead><tbody>
             ${irows("Source - Centralized VPC", [["AWS account no", "central_account"], ["VPC id (env)", "central_vpc"]])}
             ${irows("Application VPC", [["AWS account no", "app_account"], ["VPC id (env)", "app_vpc"], ["DnsName - SEP URL", "dns"], ["NLB DNS name", "nlb"], ["VPC endpoint service ID", "service_id"], ["ServiceDestinationPort", "port"]])}</tbody></table></div>
             ${inotes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${inotes.map(esc).join(" · ")}</p>` : ""}</div>`;
         }
       }
+      ingressBlock = ingressHtml;
       return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
         <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.map(container).join("")}${ingressHtml}
+        ${shown.map(container).join("")}
 </div>`;
     }
 
@@ -889,7 +891,7 @@
       catch (e) { sel.disabled = false; alert(e.message); }
     });
     // The export icons fetch the file themselves: a failure shows its reason instead of saving an error page as a file.
-    if (links) links.addEventListener("click", async event => {
+    const onExport = async event => {
       const dl = event.target.closest("a.icon-link[download]");
       if (!dl) return;
       event.preventDefault();
@@ -910,7 +912,8 @@
         setTimeout(() => URL.revokeObjectURL(url), 5000);
       } catch (e) { alert(`Could not export: ${e.message}`); }
       delete dl.dataset.busy; dl.style.opacity = "";
-    });
+    };
+    for (const box of [links, $("#uc-UC-2")]) if (box) box.addEventListener("click", onExport);
     if (links) links.addEventListener("click", async event => {
       const el = event.target.closest("[data-copy]");
       if (!el || el.dataset.busy) return;
