@@ -72,6 +72,48 @@
 
   // ------------------------------------------------------------------ projects
 
+  // One project with everything the project form holds, read-only; the buttons open it or edit it.
+  function projectCard(p, data) {
+    const d = p.details || {};
+    const names = data.service_names || {}, siteLabel = data.zone_labels || {};
+    const dash = '<span class="muted">-</span>';
+    const val = v => String(v || "").trim() ? esc(v) : dash;
+    const row = (label, html) => `<div class="kv"><dt>${esc(label)}</dt><dd>${html}</dd></div>`;
+    const list = items => items.length ? items.map(x => `<span class="chip plain">${esc(x)}</span>`).join(" ") : dash;
+    const scope = way => {
+      const L = d[way] || {services: [], zones: []};
+      const svc = L.services.map(s => names[s] || s), zones = L.zones.map(z => `${siteLabel[z.site] || z.site} ${z.zone}`);
+      return list([...svc, ...zones]);
+    };
+    const accounts = ["aws", "azure"].filter(c => (d.clouds || []).includes(c)).map(c => {
+      const rows = (d.cloud_accounts || []).filter(a => a.cloud === c);
+      return rows.length ? `<div class="table-box"><table><thead><tr><th>${c === "aws" ? "AWS" : "Azure"}</th><th>Account / subscription</th><th>Region</th><th>VPC / VNet</th></tr></thead><tbody>${rows.map(a =>
+        `<tr><td>${envBadge(a.env)}</td><td>${a.account_name ? esc(a.account_name) + " " : ""}<span class="mono">${esc(a.account_id) || "-"}</span></td><td>${val(a.region)}</td><td class="mono">${val(a.network_id)}</td></tr>`).join("")}</tbody></table></div>` : "";
+    }).join("");
+    const assets = (d.tech_assets || []).length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>Owner</th><th>UUID</th><th>TAT</th></tr></thead><tbody>${d.tech_assets.map(a =>
+      `<tr><td class="mono">${esc(a.asset_id)}</td><td>${val(a.name)}</td><td>${val(a.owner)}</td><td class="mono">${val(a.uuid)}</td><td class="mono">${val(a.tat)}</td></tr>`).join("")}</tbody></table></div>` : dash;
+    const daus = (d.deployable_assets || []).length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Deployable asset</th><th>UUID (dauuid)</th><th>AKMS</th><th>DCaaS attestation</th></tr></thead><tbody>${d.deployable_assets.map(x =>
+      `<tr><td class="mono">${esc(x.tech_asset)}</td><td>${val(x.name)}</td><td class="mono">${val(x.uuid)}</td><td>${"AKMS" in (x.services || {}) ? esc(x.services.AKMS || "yes") : dash}</td><td>${"DCaaS" in (x.services || {}) ? "443" : dash}</td></tr>`).join("")}</tbody></table></div>` : dash;
+    const text = (label, v) => String(v || "").trim() ? `<details class="kv-text"><summary>${esc(label)}</summary><p style="white-space:pre-wrap;margin:6px 0 0">${esc(v)}</p></details>` : "";
+    return `<section class="card project-card">
+      <div class="card-head"><div><h2 style="margin:0"><a href="#/project/${p.id}">${esc(p.name)}</a></h2>
+        <p class="muted" style="margin:2px 0 0"><span class="mono">${esc(p.code)}</span>${p.owner ? " · " + esc(p.owner) : ""} · updated ${day(p.updated_at)}</p></div>
+        <div class="actions"><a class="button small" href="#/project/${p.id}">Open</a><a class="button small" href="#/project/${p.id}/edit">Edit</a></div></div>
+      <dl class="kv-grid">
+        ${row("Use case", p.use_case ? `<strong class="mono">${esc(p.use_case)}</strong> ${esc(p.use_case_name)}` : '<span class="muted">Not chosen</span>')}
+        ${row("Program", val(d.program_name))}${row("Product", val(d.product_name))}${row("Product type", val(d.product_type))}
+        ${row("Product ID", `<span class="mono">${val(d.product_id)}</span>`)}${row("Product UUID", `<span class="mono">${val(d.product_uuid)}</span>`)}
+        ${row("Jira feature", `<span class="mono">${val(d.jira_feature)}</span>`)}${row("Reference", val(d.reference))}${row("Change owner", val(d.change_owner))}
+        ${row("Environments", list((d.envs || []).map(e => ENV_LABEL[e] || e)))}${row("Clouds", list((d.clouds || []).map(c => ({aws: "AWS", azure: "Azure", onprem: "On-prem"})[c] || c)))}
+        ${row("Ingress scope", scope("ingress"))}${row("Egress scope", scope("egress"))}
+      </dl>
+      ${text("Summary", d.summary)}${text("Description", d.description)}${text("Justification", d.justification)}
+      <h3 class="kv-h">Cloud accounts</h3>${accounts || dash}
+      <h3 class="kv-h">Tech assets</h3>${assets}
+      <h3 class="kv-h">Deployable assets</h3>${daus}
+    </section>`;
+  }
+
   async function projectsPage() {
     const [data, overview] = await Promise.all([call("/projects"), call("/overview")]);
     const counts = overview.changes || {};
@@ -85,18 +127,8 @@
         <div class="tile"><span>Scheduled next 7 days</span><strong>${overview.scheduled_next_7_days}</strong></div>
         <div class="tile"><span>Changes closed</span><strong>${counts.closed || 0}</strong></div>
       </div>
-      ${data.projects.length ? `<section class="card"><div class="table-box"><table>
-        <thead><tr><th>Project</th><th>Use case</th><th>Environments</th><th>Next step</th><th>Updated</th></tr></thead>
-        <tbody>${data.projects.map(p => `<tr class="row-link" data-href="#/project/${p.id}">
-          <td><a href="#/project/${p.id}"><strong>${esc(p.name)}</strong></a><br><small class="muted">${esc(p.code)}${p.owner ? " · " + esc(p.owner) : ""}</small></td>
-          <td>${p.use_case ? `<strong class="mono">${esc(p.use_case)}</strong><br><small class="muted">${esc(p.use_case_name)}</small>` : '<span class="muted">Not chosen</span>'}</td>
-          <td><div class="chips">${ENVS.map(e => p.envs[e] === "out_of_scope" ? "" :
-            `<span class="env env-${e}" title="${esc(ENV_LABEL[e])}: ${esc(STATE[p.envs[e]][0])}">${chip([`${ENV_LABEL[e]} · ${STATE[p.envs[e]][0]}`, STATE[p.envs[e]][1]])}</span>`).join("")}</div></td>
-          <td>${esc(p.next)}</td><td class="muted">${day(p.updated_at)}</td></tr>`).join("")}</tbody></table></div></section>`
+      ${data.projects.length ? data.projects.map(p => projectCard(p, data)).join("")
       : `<div class="empty"><strong>No projects yet.</strong><span>Create one to start preparing changes.</span><a class="button primary" href="#/new">New project</a></div>`}`;
-    view.querySelectorAll("tr.row-link").forEach(row => row.addEventListener("click", event => {
-      if (!event.target.closest("a")) location.hash = row.dataset.href;
-    }));
   }
 
   // ------------------------------------------------------------------ project form

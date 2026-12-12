@@ -193,3 +193,12 @@ fieldset.invalid legend{color:var(--bad)}
 .shared-link .copy { cursor: copy; border-radius: 4px; padding: 0 2px; }
 .shared-link .copy:hover { background: var(--line-soft); }
 .shared-link .copy.copied { color: var(--ok, #1a7f37); font-weight: 600; }
+
+/* Projects page: one read-only card per project */
+.project-card{margin-bottom:16px}
+.kv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 24px;margin:12px 0}
+.kv-grid .kv dt{font-size:12px;color:var(--muted,#667);margin:0 0 2px}
+.kv-grid .kv dd{margin:0;word-break:break-word}
+.kv-h{font-size:14px;margin:14px 0 6px}
+.kv-text{margin:6px 0}
+.kv-text summary{cursor:pointer;font-weight:600}

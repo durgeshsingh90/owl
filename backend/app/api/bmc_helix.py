@@ -498,8 +498,13 @@ def list_projects():
             out.append({"id": pid, "code": project["code"], "name": project["name"], "use_case": project["use_case"],
                         "use_case_name": use_case["name"] if use_case else "", "clouds": project["clouds"],
                         "owner": project["change_owner"], "updated_at": project["updated_at"],
-                        "envs": {e: v["state"] for e, v in envs.items()}, "next": nxt})
-    return {"projects": out}
+                        "envs": {e: v["state"] for e, v in envs.items()}, "next": nxt,
+                        "details": {k: v for k, v in project.items() if k != "plan"}})
+    try:
+        names = {s["slug"]: s["name"] for s in inventory.onprem_services()}
+    except Exception:  # noqa: BLE001
+        names = {}
+    return {"projects": out, "service_names": names, "zone_labels": {k: v["label"] for k, v in catalog.ZONES.items()}}
 
 
 def next_step(project, envs):
