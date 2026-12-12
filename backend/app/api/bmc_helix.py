@@ -748,6 +748,45 @@ def shared_links_export(project_id: int, env: str):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.get("/ingress")
+def ingress_details(project_id: int):
+    """UC-2 (ingress, centralized NLB with PrivateLink): for each environment of the project, the centralized VPC
+    (account, VPC) and the application VPC (account, VPC, DNS name, NLB DNS name, endpoint service id, port) as the
+    UC-2 sheet shows them. A value not there yet comes back empty, with a note on why."""
+    from app.bmchelix import ingress
+
+    store.ensure()
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    envs = [e for e in catalog.ENVS if any(a["env"] == e and a["cloud"] == "aws" for a in project.get("cloud_accounts", []))]
+    return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]}, "envs": envs,
+            "env_labels": catalog.ENV_LABELS, "values": {e: ingress.pick(project, e) for e in envs}}
+
+
+@router.get("/ingress/export")
+def ingress_export(project_id: int, env: str):
+    """The UC-2 sheet (.xlsx) of one environment, built on the spot."""
+    from app.bmchelix import ingress
+
+    store.ensure()
+    if env not in catalog.ENVS:
+        raise HTTPException(404, "Unknown environment.")
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    try:
+        wb, _ = ingress.build(project, env)
+        buf = io.BytesIO()
+        wb.save(buf)
+    except ImportError as error:
+        raise HTTPException(500, "Excel export needs the openpyxl package: in the owl folder run "
+                                 "backend/.venv/bin/pip install openpyxl, then restart OWL.") from error
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} UC-2 ingress").strip() + ".xlsx"
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.get("/inventory/aws/accounts")
 def aws_accounts():
     return inventory.aws_accounts()

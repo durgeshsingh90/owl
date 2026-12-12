@@ -60,3 +60,23 @@ class IngressTest(unittest.TestCase):
         ws = wb["From outside AWS"]
         self.assertEqual([ws.cell(r, 3).value for r in (4, 5, 10, 11, 12, 13, 14, 15)], ["-"] * 8)
         self.assertTrue(all(v == "-" for v in expected.values()))
+
+
+class IngressEndpointTest(unittest.TestCase):
+    def test_details_and_export_endpoints(self):
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from main import app
+
+        project = {"id": 1, "name": "P", "code": "PRD-1", "cloud_accounts": [{"env": "dev", "cloud": "aws", "account_id": "1", "network_id": "vpc-a"}]}
+        values = {"central_account": "9", "central_vpc": "vpc-c", "app_account": "1", "app_vpc": "vpc-a", "dns": "x.sep", "nlb": "n", "service_id": "vpce-svc-1", "port": "443", "notes": []}
+        with patch("app.api.bmc_helix.load_project", return_value=project), patch("app.bmchelix.store.ensure"), \
+                patch("app.bmchelix.ingress.pick", return_value=values):
+            c = TestClient(app)
+            r = c.get("/api/bmc-helix/ingress?project_id=1")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["envs"], ["dev"])
+            self.assertEqual(r.json()["values"]["dev"]["service_id"], "vpce-svc-1")
+            x = c.get("/api/bmc-helix/ingress/export?project_id=1&env=dev")
+            self.assertEqual(x.status_code, 200)
+            self.assertIn("spreadsheetml", x.headers["content-type"])

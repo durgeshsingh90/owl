@@ -834,11 +834,27 @@
             ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")], ["Use VPC", pick]])}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}</div>`;
       };
+      // UC-2: the same values the UC-2 sheet carries, per environment of the chosen project.
+      let ingressHtml = "";
+      if (chosen) {
+        const ing = await call(`/ingress?project_id=${encodeURIComponent(chosen)}`).catch(() => null);
+        if (ing && ing.envs.length) {
+          const icell = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
+          const irows = (title, items) => `<tr class="group"><th colspan="${ing.envs.length + 1}">${title}</th></tr>` + items.map(([label, f]) =>
+            `<tr><th scope="row">${label}</th>${ing.envs.map(e => `<td>${icell(ing.values[e][f])}</td>`).join("")}</tr>`).join("");
+          const inotes = [...new Set(ing.envs.flatMap(e => ing.values[e].notes))];
+          ingressHtml = `<div class="svc-box" id="uc2-details"><h3>UC-2 · Ingress (outside AWS to AWS account, centralized NLB / PrivateLink)</h3>
+            <div class="table-box"><table class="found shared-link"><thead><tr><th></th>${ing.envs.map(e => `<th>${esc(ing.env_labels[e])}${exportIcon(e).replace("/shared-links/export", "/ingress/export")}</th>`).join("")}</tr></thead><tbody>
+            ${irows("Source - Centralized VPC", [["AWS account no", "central_account"], ["VPC id (env)", "central_vpc"]])}
+            ${irows("Application VPC", [["AWS account no", "app_account"], ["VPC id (env)", "app_vpc"], ["DnsName - SEP URL", "dns"], ["NLB DNS name", "nlb"], ["VPC endpoint service ID", "service_id"], ["ServiceDestinationPort", "port"]])}</tbody></table></div>
+            ${inotes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${inotes.map(esc).join(" · ")}</p>` : ""}</div>`;
+        }
+      }
       return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
         <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
         <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
-        ${shown.map(container).join("")}
+        ${shown.map(container).join("")}${ingressHtml}
 </div>`;
     }
 
