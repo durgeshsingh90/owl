@@ -85,6 +85,7 @@ class ProjectIn(BaseModel):
     tech_assets: list[TechAsset] = Field(default_factory=list, max_length=200)
     deployable_assets: list[DeployableAsset] = Field(default_factory=list, max_length=1000)
     eks_scope: EksScope = Field(default_factory=EksScope)
+    dbx: dict[str, dict[str, str]] = Field(default_factory=dict)  # per environment: Databricks workspace URL and optional endpoint service
     cloud_accounts: list[CloudAccount] = Field(default_factory=list, max_length=40)
 
     @field_validator("envs")
@@ -266,6 +267,11 @@ def load_project(db, project_id):
         scope = json.loads(project.get("eks_scope") or "{}")
     except ValueError:
         scope = {}
+    try:
+        dbx = json.loads(project.get("dbx") or "{}")
+    except ValueError:
+        dbx = {}
+    project["dbx"] = dbx if isinstance(dbx, dict) else {}
     project["eks_scope"] = {"all": bool(scope.get("all", True)), "assets": list(scope.get("assets") or [])}
     project["cloud_accounts"] = [dict(r) for r in db.execute(
         "SELECT env, cloud, account_id, account_name, region, network_id, source FROM cloud_accounts WHERE project_id = ?",
@@ -315,7 +321,9 @@ def write_project(db, project_id, value: ProjectIn):
     stamp = store.now()
     if value.use_case and not db.execute("SELECT 1 FROM use_cases WHERE code = ?", (value.use_case,)).fetchone():
         raise HTTPException(400, f"Unknown use case {value.use_case}.")
-    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts", "deployable_assets", "eks_scope"})
+    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts", "deployable_assets", "eks_scope", "dbx"})
+    fields["dbx"] = json.dumps({e: {"url": str(v.get("url", "")).strip(), "service": str(v.get("service", "")).strip()}
+                                for e, v in value.dbx.items() if e in catalog.ENVS and isinstance(v, dict)})
     fields["eks_scope"] = json.dumps(value.eks_scope.model_dump())
     fields["zones"] = [z.model_dump() for z in value.zones]
     for field in JSON_FIELDS:
@@ -788,6 +796,43 @@ def shared_links_export(project_id: int, env: str):
     except Exception as error:  # noqa: BLE001 - say what failed instead of saving an error page as a file
         raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
     return Response(book, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/dbx")
+def dbx_details(project_id: int):
+    """UC-7: per environment of the project, what the Databricks connectivity sheet carries."""
+    from app.bmchelix import dbx
+
+    store.ensure()
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    envs = [e for e in catalog.ENVS if any(a["env"] == e and a["cloud"] == "aws" for a in project.get("cloud_accounts", []))]
+    return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]}, "envs": envs, "env_labels": catalog.ENV_LABELS,
+            "values": {e: dbx.pick(project, e) for e in envs}}
+
+
+@router.get("/dbx/export")
+def dbx_export(project_id: int, env: str):
+    """The UC-7 sheet (.xlsx) of one environment, built on the spot."""
+    from app.bmchelix import dbx
+
+    store.ensure()
+    if env not in catalog.ENVS:
+        raise HTTPException(404, "Unknown environment.")
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    try:
+        wb, _ = dbx.build(project, env)
+        buf = io.BytesIO()
+        wb.save(buf)
+    except ImportError as error:
+        raise HTTPException(500, "Excel export needs the openpyxl package: in the owl folder run "
+                                 "backend/.venv/bin/pip install openpyxl, then restart OWL.") from error
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(500, f"Could not build the Excel file: {type(error).__name__}: {error}") from error
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", f"{project['code']} {catalog.ENV_LABELS[env]} UC-7 Databricks").strip() + ".xlsx"
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

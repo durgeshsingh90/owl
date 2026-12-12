@@ -350,7 +350,7 @@ class OnpremServicesTest(ChangePilotTest):
         self.assertEqual(stage["status"], "warn")  # no Stage section in the file
         pid = data["project"]["id"]
         data = self.client.put(f"{API}/projects/{pid}", json=project_body(onprem_services=["das"], envs=["dev", "stage"],
-                                                                         zones=[{"site": "us_traditional", "zone": "DMZ-4"}])).json()
+                                                                         zones=[{"site": "us_traditional", "zone": "DMZ-4"}], use_case="UC-9")).json()
         zone = [c for c in data["envs"]["dev"]["checks"] if c["id"] == "E-SVC-ZONE"][0]
         self.assertEqual(zone["status"], "pass")
         values = self.client.get(f"{API}/projects/{pid}/values", params={"env": "dev"}).json()["values"]
@@ -431,6 +431,7 @@ class ChangePilotPhaseTwoTest(ChangePilotTest):
         import io
         import openpyxl
         pid = self.ready_project()
+        self.client.put(f"{API}/projects/{pid}", json=project_body(use_case="UC-9"))  # UC-7 has its own sheet; UC-9 uses the default workbook
         made = self.client.post(f"{API}/projects/{pid}/excel", params={"env": "dev"}).json()
         self.assertEqual(made["filename"], "PRJ-0001_DEV_v1.xlsx")
         self.assertEqual(len(made["sha256"]), 64)
@@ -440,6 +441,7 @@ class ChangePilotPhaseTwoTest(ChangePilotTest):
         self.assertEqual(values["AWS account"], DEV)
         self.assertEqual(values["Change class"], "Standard")
         self.assertIn("Work items", wb.sheetnames)
+        self.client.put(f"{API}/projects/{pid}", json=project_body())  # back to UC-7 for the template part
         # A template with a cell map.
         tpl = openpyxl.Workbook()
         tpl.active.title = "Details"

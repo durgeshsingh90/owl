@@ -104,7 +104,7 @@
   const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "", jira_feature: "",
     use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
     envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
-    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], deployable_assets: [], eks_scope: {all: true, assets: []}, cloud_accounts: [], onprem_services: []});
+    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], deployable_assets: [], eks_scope: {all: true, assets: []}, dbx: {}, cloud_accounts: [], onprem_services: []});
 
   let awsAccounts = null;
   const networks = {};
@@ -128,6 +128,7 @@
     if (!state.deployable_assets) state.deployable_assets = [];
     state.deployable_assets.forEach(d => { d.services = d.services || {}; d.flags = {...DEFAULT_FLAGS(), ...(d.flags || {})}; });
     if (!state.eks_scope) state.eks_scope = {all: true, assets: []};
+    if (!state.dbx) state.dbx = {};
     state.onprem_services = state.onprem_services || [];
     // What is typed is kept in this browser until it is saved, so a reload or a closed tab loses nothing.
     const draftKey = `bmc-helix:draft:${projectId || "new"}`, base = project.updated_at || "";
@@ -279,6 +280,12 @@
             </fieldset>
           </section>
 
+          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Each environment's workspace URL; the endpoint service is only needed for a region other than us-east-1.</p></div></div>
+            ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Workspace URL</th><th>VPC endpoint service (optional)</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
+              <td><input type="text" data-dbx="${e}" data-key="url" value="${esc((state.dbx[e] || {}).url || "")}" placeholder="https://scs-dev-tasdbx.cloud.databricks.com" aria-label="${esc(ENV_LABEL[e])} Databricks workspace URL"></td>
+              <td><input type="text" class="mono" data-dbx="${e}" data-key="service" value="${esc((state.dbx[e] || {}).service || "")}" placeholder="vpce-svc-… or com.amazonaws.vpce.<region>.vpce-svc-…" aria-label="${esc(ENV_LABEL[e])} Databricks endpoint service"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}
+          </section>
+
           <section class="card"><h2>Scope</h2>
             <fieldset><legend>Environments involved</legend><div class="toggles">${ENVS.map(e =>
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
@@ -391,6 +398,7 @@
       }));
       form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
       form.querySelectorAll("[data-da]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.da][el.dataset.key] = el.value; }));
+      form.querySelectorAll("[data-dbx]").forEach(el => el.addEventListener("input", () => { (state.dbx[el.dataset.dbx] = state.dbx[el.dataset.dbx] || {})[el.dataset.key] = el.value; }));
       form.querySelectorAll("[data-daserv]").forEach(el => el.addEventListener("change", () => {
         const d = state.deployable_assets[+el.dataset.daserv]; d.services = d.services || {};
         if (el.checked) d.services[el.dataset.serv] = el.dataset.serv === "DCaaS" ? "443" : (d.services[el.dataset.serv] || ""); else delete d.services[el.dataset.serv]; render(); }));
@@ -842,13 +850,29 @@
         ${row("Hosting env", v => c(v.hosting))}${row("Application env", v => c(v.app_env))}${row("Region", v => c(v.region))}${row("Account ID", v => c(v.account_id))}${per}</tbody></table></div>
         ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${notes.map(esc).join(" · ")}</p>` : ""}</div>`;
     }
+    // UC-7: the Databricks connectivity sheet's values per environment.
+    async function dbxHtml() {
+      if (!chosen) return `<p class="muted" style="margin:10px 0 0;font-size:13px">Pick a project at the top to see its UC-7 details here.</p>`;
+      const d = await call(`/dbx?project_id=${encodeURIComponent(chosen)}`);
+      if (!d.envs.length) return `<p class="muted" style="margin:10px 0 0;font-size:13px">This project has no AWS account set for any environment.</p>`;
+      const c = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
+      const icon = e => ` <a class="icon-link" href="${API}/dbx/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(d.env_labels[e])} to Excel" aria-label="Export ${esc(d.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>`;
+      const row = (label, f) => `<tr><th scope="row">${label}</th>${d.envs.map(e => `<td>${c(d.values[e][f])}</td>`).join("")}</tr>`;
+      const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
+      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)}</h3><div class="table-box"><table class="found shared-link">
+        <thead><tr><th></th>${d.envs.map(e => `<th>${esc(d.env_labels[e])}${icon(e)}</th>`).join("")}</tr></thead><tbody>
+        <tr class="group"><th colspan="${d.envs.length + 1}">Source</th></tr>${row("AWS account no", "account_id")}${row("VPC id (env)", "vpc_id")}${row("Region", "region")}
+        <tr class="group"><th colspan="${d.envs.length + 1}">Destination</th></tr>${row("Databricks Account - SaaS", "dbx_account")}${row("DNS record name/URL", "url")}${row("Ports", "port")}${row("VPC endpoint service name", "service")}</tbody></table></div>
+        ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${notes.map(esc).join(" · ")}</p>` : ""}</div>`;
+    }
+    const dbxBlock = tab === "aws" ? await dbxHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const eksBlock = tab === "aws" ? await eksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const cards = tab === "onprem"
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
           <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
           <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
-      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${(u.code === "UC-3" && linksHtml) || (u.code === "UC-2" && ingressBlock) || (u.code === "UC-5" && eksBlock) ? " wide" : ""}" id="uc-${esc(u.code)}">
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${(u.code === "UC-3" && linksHtml) || (u.code === "UC-2" && ingressBlock) || (u.code === "UC-5" && eksBlock) || (u.code === "UC-7" && dbxBlock) ? " wide" : ""}" id="uc-${esc(u.code)}">
           <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
@@ -859,7 +883,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-5" ? fold("UC-5", "EKS egress · tech assets, cluster and deployable assets", eksBlock) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-7" ? fold("UC-7", "Databricks connectivity · source VPC and workspace", dbxBlock) : ""}${u.code === "UC-5" ? fold("UC-5", "EKS egress · tech assets, cluster and deployable assets", eksBlock) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -978,7 +1002,7 @@
       } catch (e) { alert(`Could not export: ${e.message}`); }
       delete dl.dataset.busy; dl.style.opacity = "";
     };
-    for (const box of [links, $("#uc-UC-2"), $("#uc-UC-5")]) if (box) box.addEventListener("click", onExport);
+    for (const box of [links, $("#uc-UC-2"), $("#uc-UC-5"), $("#uc-UC-7")]) if (box) box.addEventListener("click", onExport);
     if (links) links.addEventListener("click", async event => {
       const el = event.target.closest("[data-copy]");
       if (!el || el.dataset.busy) return;

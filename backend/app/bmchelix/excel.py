@@ -147,6 +147,11 @@ def generate(project, env, plan, use_case, settings, work_items):
 
         wb, expected = eksegress.build(project, env)
         used = ""
+    elif use_case and use_case.get("code") == "UC-7":  # AWS account to Databricks SaaS
+        from app.bmchelix import dbx
+
+        wb, expected = dbx.build(project, env)
+        used = ""
     else:
         wb, expected = _default_workbook(values, project, env, work_items)
         used = ""

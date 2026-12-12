@@ -192,6 +192,7 @@ COLUMNS = (
     ("deployable_assets", "port", "TEXT NOT NULL DEFAULT '443'"),  # Mastercard endpoint port the dauuid reaches
     ("deployable_assets", "flags", "TEXT NOT NULL DEFAULT ''"),  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint (true/false)
     ("deployable_assets", "services", "TEXT NOT NULL DEFAULT ''"),  # extra Mastercard services the dauuid reaches, with their ports: {"AKMS": "9000"}
+    ("projects", "dbx", "TEXT NOT NULL DEFAULT '{}'"),  # UC-7 per environment: {"dev": {"url": "...", "service": "..."}}
     ("projects", "eks_scope", "TEXT NOT NULL DEFAULT '{}'"),  # which tech assets the EKS egress sheet covers
 )
 
