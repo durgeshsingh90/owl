@@ -775,6 +775,11 @@
           <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label></div></fieldset>`;
     }
 
+    // One project for the whole page (every use case); its cloud accounts are the application accounts.
+    const mine = await call("/projects").then(r => r.projects).catch(() => []);
+    const pid = params.has("project") ? params.get("project") : (() => { try { return localStorage.getItem("bmc-link-project") || ""; } catch (e) { return ""; } })();
+    const chosen = mine.some(p => String(p.id) === String(pid)) ? pid : "";
+    try { localStorage.setItem("bmc-link-project", chosen); } catch (e) { /* optional */ }
     // A UC's details can be folded away; the choice is remembered per UC.
     const folded = code => { try { return localStorage.getItem(`bmc-fold-${code}`) === "1"; } catch (e) { return false; } };
     const fold = (code, title, html) => html ? `<details class="uc-fold" data-fold="${esc(code)}" style="margin-top:12px"${folded(code) ? "" : " open"}><summary class="link-button" style="text-decoration:none;font-weight:600">${esc(title)}</summary>${html}</details>` : "";
@@ -808,10 +813,6 @@
 
     // AWS -> Shared services -> SPM and SAS: the project's source and each shared service's destination, per environment.
     async function sharedLinksHtml() {
-      const mine = await call("/projects").then(r => r.projects).catch(() => []);
-      const pid = params.has("project") ? params.get("project") : (() => { try { return localStorage.getItem("bmc-link-project") || ""; } catch (e) { return ""; } })();
-      const chosen = mine.some(p => String(p.id) === String(pid)) ? pid : "";
-      try { localStorage.setItem("bmc-link-project", chosen); } catch (e) { /* optional */ }
       const data = await call(`/shared-links${chosen ? `?project_id=${encodeURIComponent(chosen)}` : ""}`);
       const picked = data.services.filter(x => x.picked);
       const shown = chosen && picked.length ? picked : data.services;
@@ -856,15 +857,15 @@
       }
       ingressBlock = ingressHtml;
       return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
-        <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div>
-        <label class="field" style="min-width:260px">Project<select id="link-project"><option value="">No project (destinations only)</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
+        <p class="muted" style="margin:2px 0 0">Each shared service shows the project's source (account, VPC, region) and its own destination, each in its account in AWS Inventory (Dev and Stage in its nonp account, MTF and Prod in its prod account); its VPC, DNS name, port and VPC endpoint service name are read from the inventory.${chosen && picked.length ? " Showing the shared services this project picked." : ""}</p></div></div>
         ${chosen && data.services.length && !picked.length ? `<p class="notice">This project has not picked SPM or SAS under “Shared services involved”; both are shown.</p>` : ""}
         ${shown.map(container).join("")}
 </div>`;
     }
 
     view.innerHTML = `
-      <div class="head"><div><h1>Patterns &amp; rules</h1><p>Approved patterns decide what a project needs. Rule sets decide what must be true before a change is raised.</p></div></div>
+      <div class="head"><div><h1>Patterns &amp; rules</h1><p>Approved patterns decide what a project needs. Rule sets decide what must be true before a change is raised.</p></div>
+        <label class="field" style="min-width:300px">Project (its cloud accounts are the application accounts)<select id="link-project"><option value="">No project</option>${mine.map(p => `<option value="${p.id}"${String(p.id) === String(chosen) ? " selected" : ""}>${esc(p.code)} · ${esc(p.name)}</option>`).join("")}</select></label></div>
       <section class="card"><div class="card-head"><h2>Approved patterns</h2></div>
         <label class="field" style="margin:0 0 10px"><span class="visually-hidden">Search approved patterns</span>
           <input type="search" id="pattern-search" placeholder="Search all approved patterns: code, name, description, rule set, on-prem zone…" autocomplete="off"></label>
@@ -950,7 +951,7 @@
     }
 
     const linkSelect = $("#link-project");
-    if (linkSelect) linkSelect.addEventListener("change", () => { window.keepScroll = window.scrollY; location.hash = `#/patterns?tab=aws${linkSelect.value ? `&project=${encodeURIComponent(linkSelect.value)}` : "&project="}`; });
+    if (linkSelect) linkSelect.addEventListener("change", () => { window.keepScroll = window.scrollY; location.hash = `#/patterns?tab=${tab}&project=${encodeURIComponent(linkSelect.value)}`; });
     view.querySelectorAll(".use-case-form").forEach(form => form.addEventListener("submit", async event => {
       event.preventDefault();
       const fd = new FormData(form);
