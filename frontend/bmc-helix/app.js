@@ -775,13 +775,16 @@
           <label class="field wide">Business justification<textarea name="cd_justification" rows="3">${esc(d.justification || "")}</textarea></label></div></fieldset>`;
     }
 
+    // A UC's details can be folded away; the choice is remembered per UC.
+    const folded = code => { try { return localStorage.getItem(`bmc-fold-${code}`) === "1"; } catch (e) { return false; } };
+    const fold = (code, title, html) => html ? `<details class="uc-fold" data-fold="${esc(code)}" style="margin-top:12px"${folded(code) ? "" : " open"}><summary class="link-button" style="text-decoration:none;font-weight:600">${esc(title)}</summary>${html}</details>` : "";
     let ingressBlock = "";  // UC-2 details, filled by sharedLinksHtml and shown inside the UC-2 card
     const linksHtml = tab === "aws" ? await sharedLinksHtml().catch(e => `<p class="error">${esc(e.message)}</p>`) : "";
     const cards = tab === "onprem"
       ? cat.zones.flatMap(s => s.zones.map(z => `<article class="card pattern"><span class="code">${esc(s.label)}</span><h3>${esc(z)}</h3>
           <p>On-prem zone. Use cases that reach on-prem pick it as source or destination.</p>
           <div class="chips">${cat.use_cases.filter(u => u.reaches_onprem).map(u => `<span class="chip plain">${esc(u.code)}</span>`).join("")}</div></article>`)).join("")
-      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${u.code === "UC-2" && linksHtml ? " wide" : ""}" id="uc-${esc(u.code)}">
+      : cat.use_cases.filter(u => u.platform === tab).map(u => `<article class="card pattern${(u.code === "UC-3" && linksHtml) || (u.code === "UC-2" && ingressBlock) ? " wide" : ""}" id="uc-${esc(u.code)}">
           <div class="card-head"><span class="code">${esc(u.code)}</span>${chip([u.status[0].toUpperCase() + u.status.slice(1), statusKind[u.status]])}</div>
           <h3>${esc(u.name)}</h3><p>${esc(u.description)}</p>
           ${u.also_involves ? `<small class="muted">Also involves: ${esc(u.also_involves)}</small>` : ""}
@@ -792,7 +795,7 @@
               <label class="field">Description<textarea name="cd_description" rows="4" placeholder="Used as the change record's Description">${esc((u.change_details || {}).description || "")}</textarea></label>
               <div class="form-message"></div><button type="submit" class="button primary small" style="align-self:flex-start">Save change template</button>
             </form>
-</details>${u.code === "UC-2" ? linksHtml + ingressBlock : ""}</article>`).join("");
+</details>${u.code === "UC-3" ? fold("UC-3", "VPC to VPC connectivity · SPM and SAS", linksHtml) : ""}${u.code === "UC-2" ? fold("UC-2", "Ingress details · centralized NLB / PrivateLink", ingressBlock) : ""}</article>`).join("");
 
     const ruleForm = (r, setId) => `<form class="rule-form" data-rule="${r ? esc(r.id) : ""}" data-set="${esc(setId)}">
       <label class="field">Rule<input type="text" name="text" value="${esc(r ? r.text : "")}" required></label>
@@ -882,6 +885,7 @@
             <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
       </section>`;
 
+    view.querySelectorAll("details.uc-fold").forEach(d => d.addEventListener("toggle", () => { try { localStorage.setItem(`bmc-fold-${d.dataset.fold}`, d.open ? "0" : "1"); } catch (e) { /* optional */ } }));
     const links = $("#shared-links");
     if (links) links.addEventListener("change", async event => {
       const sel = event.target.closest("select.vpc-pin");
