@@ -703,6 +703,24 @@ def shared_links(project_id: int | None = None):
             "envs": list(catalog.ENVS), "env_labels": catalog.ENV_LABELS, "services": sharedlink.build(project)}
 
 
+class PinIn(BaseModel):
+    service: str
+    env: str
+    vpc_id: str = ""
+
+
+@router.put("/shared-links/pin")
+def shared_links_pin(value: PinIn):
+    """Pick the VPC a shared service uses in one environment (empty: guess from names again)."""
+    from app.bmchelix import sharedlink
+
+    if value.env not in catalog.ENVS or value.service not in {d["name"] for d in sharedlink.DEFAULTS}:
+        raise HTTPException(404, "Unknown shared service or environment.")
+    store.ensure()
+    sharedlink.pin(value.service, value.env, value.vpc_id.strip())
+    return {"ok": True}
+
+
 @router.get("/shared-links/export")
 def shared_links_export(project_id: int, env: str):
     """The connectivity sheet (.xlsx) of one environment: source and destination for each shared service the project

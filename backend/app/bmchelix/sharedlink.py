@@ -26,7 +26,31 @@ def matches(key, *names):
 
 def destinations():
     """The shared services shown: SPM and SAS, fixed (ask for a change)."""
-    return [dict(d) for d in DEFAULTS]
+    pins = _pins()
+    return [{**d, "vpcs": {**(d.get("vpcs") or {}), **pins.get(d["name"], {})}} for d in DEFAULTS]
+
+
+def _pins():
+    """VPCs the user picked in the page for a shared service and environment: {"SPM": {"stage": "vpc-..."}}."""
+    from app.bmchelix import store
+
+    try:
+        value = store.settings().get("shared_vpc_pins")
+    except Exception:  # noqa: BLE001
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def pin(service, env, vpc_id):
+    """Remember the VPC to use for a shared service in one environment; an empty id goes back to guessing from names."""
+    from app.bmchelix import store
+
+    pins = {k: dict(v) for k, v in _pins().items() if isinstance(v, dict)}
+    if vpc_id:
+        pins.setdefault(service, {})[env] = vpc_id
+    else:
+        pins.get(service, {}).pop(env, None)
+    store.save_settings({"shared_vpc_pins": pins})
 
 
 def profile_of(dest, env):
@@ -189,8 +213,11 @@ def destination(dest, env):
         found, why = for_env(found, env)
     if found and any(e.get("record_names") for e in found):  # the services with a DNS name are the ones in use
         found = [e for e in found if e.get("record_names")]
+    with_service = {e["vpc_id"] for e in found_all or []}
     out = {**base, "account_id": account, "account_name": known.get("name") or profile, "region": (known.get("regions") or [""])[0],
-           "endpoints": found or []}
+           "endpoints": found or [], "pinned": pinned,
+           "vpc_options": [{"vpc_id": v["vpc_id"], "name": v["name"], "region": v["region"], "has_service": v["vpc_id"] in with_service}
+                           for v in inventory.aws_networks(account)]}
     if found is None:
         out["note"] = "AWS Inventory has no database yet; sync it."
     elif not found_all:

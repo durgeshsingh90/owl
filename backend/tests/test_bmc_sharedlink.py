@@ -70,6 +70,21 @@ class SharedLinkTest(unittest.TestCase):
         self.assertEqual([e["vpc_id"] for e in dev["endpoints"]], ["vpc-spm1"])
         self.assertEqual([e["vpc_id"] for e in stage["endpoints"]], ["vpc-spm2"])
 
+    def test_a_picked_vpc_wins_and_the_page_lists_every_vpc_of_the_account(self):
+        with patch("app.bmchelix.store.settings", return_value={"shared_vpc_pins": {"SPM": {"stage": "vpc-spm2"}}}):
+            spm = next(d for d in sharedlink.destinations() if d["name"] == "SPM")
+        self.assertEqual(spm["vpcs"]["stage"], "vpc-spm2")
+        self.assertIn("dev", spm["vpcs"])  # the built-in pin is kept
+        dest = {**DEST, "vpcs": {"stage": "vpc-spm2"}}
+        with patch("app.bmchelix.inventory.aws_accounts", return_value={"ready": True, "accounts": ACCOUNTS}), \
+                patch("app.bmchelix.inventory._aws_db", side_effect=lambda: (self.two_vpcs(), "x")), \
+                patch("app.bmchelix.inventory.aws_networks", return_value=[
+                    {"region": "eu-west-1", "vpc_id": "vpc-spm1", "name": "a"}, {"region": "eu-west-1", "vpc_id": "vpc-none", "name": "b"}]):
+            stage = sharedlink.destination(dest, "stage")
+        self.assertEqual([e["vpc_id"] for e in stage["endpoints"]], ["vpc-spm2"])
+        self.assertEqual(stage["pinned"], "vpc-spm2")
+        self.assertEqual([(v["vpc_id"], v["has_service"]) for v in stage["vpc_options"]], [("vpc-spm1", True), ("vpc-none", False)])
+
     @staticmethod
     def two_vpcs():
         db = inventory_db()

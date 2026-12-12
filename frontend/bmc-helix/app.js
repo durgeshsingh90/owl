@@ -824,12 +824,14 @@
         const src = f => d => d.source ? cell([d.source[f]]) + named(d.source, f) : `<span class="muted">pick a project</span>`;
         const dest = f => d => cell([d.destination[f]]) + named(d.destination, f);
         const eps = f => d => cell((d.destination.endpoints || []).map(x => Array.isArray(x[f]) ? x[f].join(", ") : x[f]));
+        // A safe bet when the names do not say which VPC is which: pick one of the account's VPCs for an environment.
+        const pick = d => { const o = d.destination.vpc_options || []; return o.length ? `<select class="vpc-pin" data-service="${esc(svc.key)}" data-env="${d.destination.env}" aria-label="VPC for ${esc(svc.key)} ${esc(data.env_labels[d.destination.env])}"><option value="">Auto (from names)</option>${o.map(v => `<option value="${esc(v.vpc_id)}"${v.vpc_id === d.destination.pinned ? " selected" : ""}>${esc(v.vpc_id)}${v.name ? ` · ${esc(v.name)}` : ""}${v.has_service ? "" : " · no endpoint service"}</option>`).join("")}</select>` : `<span class="muted">—</span>`; };
         const notes = cols.map(e => svc.envs[e].destination.note || (svc.envs[e].source && svc.envs[e].source.note)).filter(Boolean);
         return `<div class="svc-box"><h3>${esc(svc.key)}${svc.picked ? ` <span class="chip ok">picked by the project</span>` : ""}</h3>
           <div class="table-box"><table class="found shared-link"><thead><tr><th></th>${cols.map(e => `<th>${esc(data.env_labels[e])}${exportIcon(e)}</th>`).join("")}</tr></thead><tbody>
           ${rows("Source", [["AWS account no", src("account_id")], ["VPC id (env)", src("vpc_id")], ["Region", src("region")]])}
           ${rows("Destination", [["AWS account no", dest("account_id")], ["VPC id (env)", eps("vpc_id")], ["DNS name / URL", eps("dns_name")],
-            ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")]])}</tbody></table></div>
+            ["Destination ports", eps("ports")], ["VPC endpoint service name", eps("endpoint_service_name")], ["Use VPC", pick]])}</tbody></table></div>
           ${notes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${[...new Set(notes)].map(esc).join(" · ")}</p>` : ""}</div>`;
       };
       return `<div id="shared-links" style="margin-top:16px;border-top:1px solid var(--line-soft);padding-top:12px"><div class="card-head"><div><h2>AWS › Shared services › SPM and SAS</h2>
@@ -863,6 +865,13 @@
       </section>`;
 
     const links = $("#shared-links");
+    if (links) links.addEventListener("change", async event => {
+      const sel = event.target.closest("select.vpc-pin");
+      if (!sel) return;
+      sel.disabled = true;
+      try { await call("/shared-links/pin", "PUT", { service: sel.dataset.service, env: sel.dataset.env, vpc_id: sel.value }); route(); }
+      catch (e) { sel.disabled = false; alert(e.message); }
+    });
     // The export icons fetch the file themselves: a failure shows its reason instead of saving an error page as a file.
     if (links) links.addEventListener("click", async event => {
       const dl = event.target.closest("a.icon-link[download]");

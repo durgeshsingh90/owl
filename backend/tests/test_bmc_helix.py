@@ -525,3 +525,20 @@ class ChangePilotPhaseTwoTest(ChangePilotTest):
             self.assertEqual(self.client.get(f"{API}/smartit/jobs/{job_id}/screenshots/..%2Fjob.json").status_code, 404)
         finally:
             server.shutdown()
+
+
+class PinSharedVpcTest(unittest.TestCase):
+    def test_pin_is_saved_and_cleared(self):
+        from app.bmchelix import sharedlink
+        from fastapi.testclient import TestClient
+        from main import app
+
+        saved = {}
+        with patch("app.bmchelix.store.ensure"), patch("app.bmchelix.store.settings", side_effect=lambda: dict(saved)), \
+                patch("app.bmchelix.store.save_settings", side_effect=saved.update):
+            c = TestClient(app)
+            self.assertEqual(c.put("/api/bmc-helix/shared-links/pin", json={"service": "SPM", "env": "stage", "vpc_id": "vpc-1"}).status_code, 200)
+            self.assertEqual(saved["shared_vpc_pins"], {"SPM": {"stage": "vpc-1"}})
+            c.put("/api/bmc-helix/shared-links/pin", json={"service": "SPM", "env": "stage", "vpc_id": ""})
+            self.assertEqual(saved["shared_vpc_pins"], {"SPM": {}})
+            self.assertEqual(c.put("/api/bmc-helix/shared-links/pin", json={"service": "X", "env": "stage"}).status_code, 404)
