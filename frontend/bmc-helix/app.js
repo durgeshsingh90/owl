@@ -981,18 +981,7 @@
         <div id="pattern-body"><nav class="tabs" role="tablist">${[["aws", "AWS"], ["azure", "Azure"], ["onprem", "On-prem"]].map(([id, label]) => {
           const n = id === "onprem" ? cat.zones.reduce((t, s) => t + s.zones.length, 0) : cat.use_cases.filter(u => u.platform === id).length;
           return `<a role="tab" href="#/patterns?tab=${id}" aria-selected="${tab === id}">${label} · ${n}</a>`; }).join("")}</nav>
-        <div class="grid">${cards}</div></div></section>
-      <section style="display:flex;flex-direction:column;gap:12px"><div class="card-head"><div><h2 style="margin:0">Audit readiness</h2>
-        <p class="muted" style="margin:4px 0 0">Rule sets checked during discovery, before a change is raised and when the Excel is generated. Rules marked Draft were written during design; replace them with the real standard.</p></div></div>
-        <div id="rules-error"></div>
-        ${sets.rule_sets.map(s => `<details class="set"><summary><strong>${esc(s.name)}</strong><span class="chip plain">${esc(s.kind)}</span>
-          <span class="muted">${s.rules.length} rules · used by ${s.used_by.length ? esc(s.used_by.join(", ")) : "no use case"}</span></summary>
-          <div class="body">${s.rules.map(r => `<details style="border-bottom:1px solid var(--line-soft);padding:8px 4px"><summary style="cursor:pointer;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline">
-              <span class="mono muted">${esc(r.id)}</span><span>${esc(r.text)}</span>${r.example ? `<code class="mono">${esc(r.example)}</code>` : ""}
-              <span class="chip plain">${esc(RULE_TYPE[r.type] || r.type)}</span><span class="chip plain">${esc(CHECKED_AT[r.checked_at] || r.checked_at)}</span>
-              ${chip(r.severity === "block" ? ["Blocks", "bad"] : ["Warns", "warn"])}${r.draft ? chip(["Draft", "plain"]) : ""}</summary>${ruleForm(r, s.id)}</details>`).join("")}
-            <h3 style="font-size:14px;margin:14px 4px 0">Add a rule</h3>${ruleForm(null, s.id)}</div></details>`).join("")}
-      </section>`;
+        <div class="grid">${cards}</div></div></section>`;
 
     view.querySelectorAll("details.uc-fold").forEach(d => d.addEventListener("toggle", () => { try { localStorage.setItem(`bmc-fold-${d.dataset.fold}`, d.open ? "0" : "1"); } catch (e) { /* optional */ } }));
     const links = $("#shared-links");
