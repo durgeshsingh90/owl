@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.bmchelix import catalog, context, discovery, excel, inventory, readiness, smartit, store
+from app.bmchelix import catalog, context, direction, discovery, excel, inventory, readiness, smartit, store
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
@@ -63,6 +63,12 @@ class Zone(BaseModel):
     zone: str
 
 
+class OnpremScope(BaseModel):
+    """One direction's on-prem scope: the services and zones the project needs for ingress (or egress)."""
+    services: list[str] = Field(default_factory=list, max_length=50)
+    zones: list[Zone] = Field(default_factory=list, max_length=20)
+
+
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     program_name: str = Field("", max_length=300)
@@ -82,6 +88,8 @@ class ProjectIn(BaseModel):
     zones: list[Zone] = []
     shared_services: list[str] = Field(default_factory=list, max_length=50)
     onprem_services: list[str] = Field(default_factory=list, max_length=20)
+    ingress: OnpremScope | None = None  # on-prem scope per direction; zones/onprem_services above become their union
+    egress: OnpremScope | None = None
     tech_assets: list[TechAsset] = Field(default_factory=list, max_length=200)
     deployable_assets: list[DeployableAsset] = Field(default_factory=list, max_length=1000)
     eks_scope: EksScope = Field(default_factory=EksScope)
@@ -239,6 +247,17 @@ def decode_project(row):
     project = dict(row)
     for field in JSON_FIELDS:
         project[field] = json.loads(project[field] or "[]")
+    saved = {}
+    for way in ("ingress", "egress"):
+        try:
+            saved[way] = json.loads(project.get(way) or "null")
+        except ValueError:
+            saved[way] = None
+    if saved["ingress"] is None and saved["egress"] is None:
+        # Saved before the two lists existed: its single on-prem scope counts for both directions until it is edited.
+        old = {"services": project["onprem_services"], "zones": project["zones"]}
+        saved = {"ingress": old, "egress": old}
+    project["ingress"], project["egress"] = direction.clean(saved["ingress"]), direction.clean(saved["egress"])
     return project
 
 
@@ -327,13 +346,23 @@ def write_project(db, project_id, value: ProjectIn):
     stamp = store.now()
     if value.use_case and not db.execute("SELECT 1 FROM use_cases WHERE code = ?", (value.use_case,)).fetchone():
         raise HTTPException(400, f"Unknown use case {value.use_case}.")
-    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts", "deployable_assets", "eks_scope", "dbx", "uaa"})
+    fields = value.model_dump(exclude={"tech_assets", "cloud_accounts", "deployable_assets", "eks_scope", "dbx", "uaa", "ingress", "egress"})
+    if value.ingress is not None or value.egress is not None:
+        for way in ("ingress", "egress"):
+            for z in (getattr(value, way) or OnpremScope()).zones:
+                if z.site not in catalog.ZONES or z.zone not in catalog.ZONES[z.site]["zones"]:
+                    raise HTTPException(400, f"Unknown on-prem zone: {z.site} / {z.zone}")
+        both = direction.union(*[(getattr(value, way).model_dump() if getattr(value, way) else {}) for way in ("ingress", "egress")])
+        fields["onprem_services"], fields["zones"] = both["services"], both["zones"]
+        fields["ingress"] = json.dumps(direction.clean(value.ingress.model_dump() if value.ingress else {}))
+        fields["egress"] = json.dumps(direction.clean(value.egress.model_dump() if value.egress else {}))
+    else:
+        fields["zones"] = [z.model_dump() for z in value.zones]
     fields["uaa"] = json.dumps({e: {"ad_group": str(v.get("ad_group", "")).strip(), "sep": str(v.get("sep", "")).strip()}
                                 for e, v in value.uaa.items() if e in catalog.ENVS and isinstance(v, dict)})
     fields["dbx"] = json.dumps({e: {"url": str(v.get("url", "")).strip(), "service": str(v.get("service", "")).strip()}
                                 for e, v in value.dbx.items() if e in catalog.ENVS and isinstance(v, dict)})
     fields["eks_scope"] = json.dumps(value.eks_scope.model_dump())
-    fields["zones"] = [z.model_dump() for z in value.zones]
     for field in JSON_FIELDS:
         fields[field] = json.dumps(fields[field])
     if project_id is None:

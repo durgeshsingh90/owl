@@ -55,16 +55,18 @@ def context(project, env, plan, use_case, settings, work_items=(), excel=None):
             aws["account_name"] = live["name"] or live["profile"] or aws.get("account_name", "")
     window = (plan.get("windows") or {}).get(env, {})
     services, names = [], []
+    from app.bmchelix import direction as _direction
     from app.bmchelix import inventory as _inventory
 
     known = {s["slug"]: s["name"] for s in _inventory.onprem_services()}
-    for slug in project.get("onprem_services") or []:
+    scope = _direction.relevant(project, use_case)
+    for slug in scope["services"]:
         names.append(known.get(slug, slug))
         found = _inventory.onprem_service_values(slug, env)
         if found:
             services.append(f"Shared service {slug}:\n" + "\n".join(
                 f"- {path}: {', '.join(v) if isinstance(v, list) else v}" for path, v in found.items()))
-    zones = ", ".join(f"{catalog.ZONES[z['site']]['label']} {z['zone']}" for z in project.get("zones", []) if z["site"] in catalog.ZONES)
+    zones = ", ".join(f"{catalog.ZONES[z['site']]['label']} {z['zone']}" for z in scope["zones"] if z["site"] in catalog.ZONES)
     assets = project.get("tech_assets", [])
     items = [w["name"] for w in work_items if (w.get("envs") or {}).get(env, "needed") == "needed"]
     fmt = settings.get("smartit_date_format") or "%m/%d/%Y %I:%M %p"

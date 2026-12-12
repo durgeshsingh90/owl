@@ -188,6 +188,8 @@ COLUMNS = (
     ("use_cases", "change_details", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "plan", "TEXT NOT NULL DEFAULT '{}'"),
     ("projects", "onprem_services", "TEXT NOT NULL DEFAULT '[]'"),
+    ("projects", "ingress", "TEXT"),  # on-prem scope per direction: {"services": [...], "zones": [{"site", "zone"}]}; NULL = saved before the two lists
+    ("projects", "egress", "TEXT"),
     ("projects", "jira_feature", "TEXT NOT NULL DEFAULT ''"),
     ("deployable_assets", "port", "TEXT NOT NULL DEFAULT '443'"),  # Mastercard endpoint port the dauuid reaches
     ("deployable_assets", "flags", "TEXT NOT NULL DEFAULT ''"),  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint (true/false)

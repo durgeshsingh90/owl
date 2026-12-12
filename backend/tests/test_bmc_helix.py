@@ -333,6 +333,18 @@ const timer = setInterval(() => {
 
 
 class OnpremServicesTest(ChangePilotTest):
+    def test_ingress_and_egress_scope_round_trip(self):
+        data = self.create(ingress={"services": ["das"], "zones": [{"site": "us_central", "zone": "EZ1"}]},
+                           egress={"services": ["dns"], "zones": [{"site": "us_traditional", "zone": "DMZ-1"}]})
+        pid = data["project"]["id"]
+        saved = self.client.get(f"{API}/projects/{pid}").json()["project"]
+        self.assertEqual(saved["ingress"]["services"], ["das"])
+        self.assertEqual(saved["egress"]["services"], ["dns"])
+        self.assertEqual(sorted(saved["onprem_services"]), ["das", "dns"])  # the union, for everything that reads the single list
+        self.assertEqual(len(saved["zones"]), 2)
+        bad = self.client.put(f"{API}/projects/{pid}", json=project_body(ingress={"services": [], "zones": [{"site": "x", "zone": "Y"}]}))
+        self.assertEqual(bad.status_code, 400)
+
     def test_project_uses_onprem_service(self):
         import io
         import openpyxl

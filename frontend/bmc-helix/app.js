@@ -104,7 +104,7 @@
   const blankProject = () => ({name: "", program_name: "", product_name: "", product_type: "", product_id: "", product_uuid: "", jira_feature: "",
     use_case: "", reference: "", change_owner: "", summary: "", description: "", justification: "",
     envs: ["dev", "stage", "mtf", "prod"], clouds: ["aws"], zones: [], shared_services: [],
-    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], deployable_assets: [], eks_scope: {all: true, assets: []}, dbx: {}, uaa: {}, cloud_accounts: [], onprem_services: []});
+    tech_assets: [{asset_id: "", name: "", owner: "", uuid: "", tat: ""}], deployable_assets: [], eks_scope: {all: true, assets: []}, dbx: {}, uaa: {}, cloud_accounts: [], onprem_services: [], ingress: {services: [], zones: []}, egress: {services: [], zones: []}});
 
   let awsAccounts = null;
   const networks = {};
@@ -131,6 +131,7 @@
     if (!state.dbx) state.dbx = {};
     if (!state.uaa) state.uaa = {};
     state.onprem_services = state.onprem_services || [];
+    for (const way of ["ingress", "egress"]) state[way] = {services: [...((state[way] || {}).services || [])], zones: [...((state[way] || {}).zones || [])]};
     // What is typed is kept in this browser until it is saved, so a reload or a closed tab loses nothing.
     const draftKey = `bmc-helix:draft:${projectId || "new"}`, base = project.updated_at || "";
     accountRows();  // the blank account rows the form adds, so an untouched form is not a draft
@@ -237,8 +238,33 @@
     function render() {
       const rows = accountRows();
       const n = words(state.summary);
-      const zoneOn = (site, zone) => state.zones.some(z => z.site === site && z.zone === zone);
       const uc = cat.use_cases.find(u => u.code === state.use_case);
+      const dirOf = u => { const n = String((u && u.name) || "").toLowerCase(); return n.startsWith("ingress") ? "ingress" : n.startsWith("egress") ? "egress" : "both"; };
+      const pickerHtml = way => { const L = state[way]; const zoneOn = (site, zone) => L.zones.some(z => z.site === site && z.zone === zone); return `
+            <fieldset><legend>${way === "ingress" ? "Ingress" : "Egress"}: shared services and on-prem zones <small style="font-weight:400" class="muted">${way === "ingress" ? "what reaches the project from outside" : "what the project reaches"}. On-prem services bring their zones; Shared AWS ones are the shared accounts in AWS Inventory, one entry per service with all its environments</small></legend>
+              ${onprem.services.length ? [["onprem", "On-prem"], ["aws", "Shared AWS"]].map(([platform, title]) => {
+                const list = onprem.services.filter(s => (s.platform || "onprem") === platform);
+                if (platform === "aws") {
+                  // One entry per shared service, however many environments (nonp, prod, work …) it has: ticking it takes them all.
+                  const groups = new Map();
+                  list.forEach(s => {
+                    const key = String(s.name).toLowerCase().replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/, "").trim();
+                    const g = groups.get(key) || {name: String(s.name).replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/i, "").trim() || s.name, slugs: [], count: 0};
+                    g.slugs.push(s.slug); g.count += Math.max(1, (s.places || []).length);
+                    groups.set(key, g);
+                  });
+                  return groups.size ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${[...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => `<label class="toggle"><input type="checkbox" data-dir="${way}" data-svc="${esc(g.slugs[0])}" data-slugs="${esc(g.slugs.join(","))}" data-platform="aws" data-site="" data-zone-of=""${g.slugs.some(x => L.services.includes(x)) ? " checked" : ""}>${esc(g.name)} <small class="muted">· ${g.count} environment${g.count === 1 ? "" : "s"}</small></label>`).join("")}</div></div>` : "";
+                }
+                return list.length ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${list.map(s => `<label class="toggle"><input type="checkbox" data-dir="${way}" data-svc="${esc(s.slug)}" data-platform="${esc(platform)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${L.services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location.replace(/^AWS › /, ""))}</small>` : ""}</label>`).join("")}</div></div>` : "";
+              }).join("")
+                : '<p class="muted" style="margin:0">No shared services yet. <a href="../shared-services/#/upload">Upload on-prem JSON</a> or <a href="../aws-inventory/#/shared">mark AWS accounts as shared</a>.</p>'}
+              ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) || L.zones.length ? `<details class="zones-detail"${L.zones.length && !L.services.length ? " open" : ""}>
+                <summary><span class="muted">On-prem zones:</span> ${L.zones.length ? esc(L.zones.map(z => `${(cat.zones.find(x => x.site === z.site) || {}).label || z.site} ${z.zone}`).join(", ")) : '<span class="muted">none yet</span>'} <span class="link-button" style="text-decoration:none">change</span></summary>
+                <div class="grid" style="margin-top:10px">${cat.zones.map(x => `<div class="site"><strong>${esc(x.label)}</strong>
+                  <div class="toggles">${x.zones.map(z => `<label class="toggle"><input type="checkbox" data-dir="${way}" data-zone="${esc(x.site)}" value="${esc(z)}"${zoneOn(x.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div>
+                <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the on-prem shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
+            </fieldset>
+`; };
       view.innerHTML = `
         <a class="back" href="${projectId ? `#/project/${projectId}` : "#/"}">‹ ${projectId ? "Back to project" : "Projects"}</a>
         <div class="head"><div><h1>${projectId ? "Edit project" : "New project"}</h1><p>Nothing is saved until you press ${projectId ? "Save changes" : "Create project"}. Readiness is checked on the project page.</p></div></div>
@@ -292,29 +318,7 @@
               `<label class="toggle"><input type="checkbox" data-scope="envs" value="${e}"${state.envs.includes(e) ? " checked" : ""}>${ENV_LABEL[e]}</label>`).join("")}</div></fieldset>
             <fieldset><legend>Clouds involved</legend><div class="toggles">${cat.clouds.map(c =>
               `<label class="toggle"><input type="checkbox" data-scope="clouds" value="${c.id}"${state.clouds.includes(c.id) ? " checked" : ""}>${esc(c.label)}</label>`).join("")}</div></fieldset>
-            <fieldset><legend>Shared services involved <small style="font-weight:400" class="muted">on-prem services from On-prem services (an on-prem one brings its zones); Shared AWS ones are the shared accounts in AWS Inventory, one entry per service with all its environments</small></legend>
-              ${onprem.services.length ? [["onprem", "On-prem"], ["aws", "Shared AWS"]].map(([platform, title]) => {
-                const list = onprem.services.filter(s => (s.platform || "onprem") === platform);
-                if (platform === "aws") {
-                  // One entry per shared service, however many environments (nonp, prod, work …) it has: ticking it takes them all.
-                  const groups = new Map();
-                  list.forEach(s => {
-                    const key = String(s.name).toLowerCase().replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/, "").trim();
-                    const g = groups.get(key) || {name: String(s.name).replace(/[\s(_-]+(nonp|nonprod|non-prod|prod|dev|work|stage|mtf|uat|qa)\)?\s*$/i, "").trim() || s.name, slugs: [], count: 0};
-                    g.slugs.push(s.slug); g.count += Math.max(1, (s.places || []).length);
-                    groups.set(key, g);
-                  });
-                  return groups.size ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${[...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => `<label class="toggle"><input type="checkbox" data-svc="${esc(g.slugs[0])}" data-slugs="${esc(g.slugs.join(","))}" data-platform="aws" data-site="" data-zone-of=""${g.slugs.some(x => state.onprem_services.includes(x)) ? " checked" : ""}>${esc(g.name)} <small class="muted">· ${g.count} environment${g.count === 1 ? "" : "s"}</small></label>`).join("")}</div></div>` : "";
-                }
-                return list.length ? `<div class="svc-group"><strong>${title}</strong><div class="toggles">${list.map(s => `<label class="toggle"><input type="checkbox" data-svc="${esc(s.slug)}" data-platform="${esc(platform)}" data-site="${esc(s.site)}" data-zone-of="${esc((s.zones || []).join(","))}"${state.onprem_services.includes(s.slug) ? " checked" : ""}>${esc(s.name)}${s.location ? ` <small class="muted">· ${esc(s.location.replace(/^AWS › /, ""))}</small>` : ""}</label>`).join("")}</div></div>` : "";
-              }).join("")
-                : '<p class="muted" style="margin:0">No shared services yet. <a href="../shared-services/#/upload">Upload on-prem JSON</a> or <a href="../aws-inventory/#/shared">mark AWS accounts as shared</a>.</p>'}
-              ${state.clouds.includes("onprem") || (uc && uc.reaches_onprem) || state.zones.length ? `<details class="zones-detail"${state.zones.length && !state.onprem_services.length ? " open" : ""}>
-                <summary><span class="muted">On-prem zones:</span> ${state.zones.length ? esc(state.zones.map(z => `${(cat.zones.find(x => x.site === z.site) || {}).label || z.site} ${z.zone}`).join(", ")) : '<span class="muted">none yet</span>'} <span class="link-button" style="text-decoration:none">change</span></summary>
-                <div class="grid" style="margin-top:10px">${cat.zones.map(x => `<div class="site"><strong>${esc(x.label)}</strong>
-                  <div class="toggles">${x.zones.map(z => `<label class="toggle"><input type="checkbox" data-zone="${esc(x.site)}" value="${esc(z)}"${zoneOn(x.site, z) ? " checked" : ""}>${esc(z)}</label>`).join("")}</div></div>`).join("")}</div>
-                <p class="muted" style="margin:8px 0 0;font-size:13px">Set by the on-prem shared services above; tick a zone here only for on-prem work that has no service in the inventory.</p></details>` : ""}
-            </fieldset>
+${["ingress", "egress"].filter(w => dirOf(uc) === "both" || dirOf(uc) === w).map(pickerHtml).join("")}
           </section>
 
           <section class="card"><div class="card-head"><div><h2>Cloud account details</h2><p>One row per environment and cloud. AWS accounts, regions and VPCs come from AWS Inventory.
@@ -356,28 +360,30 @@
         if (el.dataset.scope in REQUIRED) touched.add(el.dataset.scope);
         if (el.dataset.scope !== "shared_services") render();
       }));
-      const zonesOf = slug => {
-        const el = form.querySelector(`[data-svc="${CSS.escape(slug)}"]`);
+      const zonesOf = (way, slug) => {
+        const el = form.querySelector(`[data-dir="${way}"][data-svc="${CSS.escape(slug)}"]`);
         return el && el.dataset.site ? (el.dataset.zoneOf || "").split(",").filter(Boolean).map(zone => ({site: el.dataset.site, zone})) : [];
       };
       form.querySelectorAll("[data-svc]").forEach(el => el.addEventListener("change", () => {
-        const before = state.onprem_services.flatMap(zonesOf);
+        const way = el.dataset.dir, L = state[way];
+        const before = L.services.flatMap(s => zonesOf(way, s));
         const slugs = (el.dataset.slugs || el.dataset.svc).split(",");  // a Shared AWS entry stands for all its environments
-        state.onprem_services = state.onprem_services.filter(s => !slugs.includes(s));
-        if (el.checked) state.onprem_services.push(...slugs);
+        L.services = L.services.filter(s => !slugs.includes(s));
+        if (el.checked) L.services.push(...slugs);
         // A service's zones come with it and go with it (unless another chosen service is in the same zone).
-        const after = state.onprem_services.flatMap(zonesOf);
+        const after = L.services.flatMap(s => zonesOf(way, s));
         const key = z => `${z.site}|${z.zone}`, keep = new Set(after.map(key)), was = new Set(before.map(key));
-        state.zones = state.zones.filter(z => keep.has(key(z)) || !was.has(key(z)));
-        after.forEach(z => { if (!state.zones.some(x => key(x) === key(z))) state.zones.push(z); });
+        L.zones = L.zones.filter(z => keep.has(key(z)) || !was.has(key(z)));
+        after.forEach(z => { if (!L.zones.some(x => key(x) === key(z))) L.zones.push(z); });
         // Ticking a service ticks its platform: On-prem, or AWS.
         const cloud = el.dataset.platform === "aws" ? "aws" : "onprem";
         if (el.checked && !state.clouds.includes(cloud)) state.clouds.push(cloud);
         render();
       }));
       form.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
-        state.zones = state.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
-        if (el.checked) state.zones.push({site: el.dataset.zone, zone: el.value});
+        const L = state[el.dataset.dir];
+        L.zones = L.zones.filter(z => !(z.site === el.dataset.zone && z.zone === el.value));
+        if (el.checked) L.zones.push({site: el.dataset.zone, zone: el.value});
       }));
       $("#reload-accounts").addEventListener("click", async () => {
         awsAccounts = null;

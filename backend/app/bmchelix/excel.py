@@ -76,7 +76,7 @@ def _target(workbook, key):
     return sheet, m["cell"]
 
 
-def _default_workbook(values, project, env, work_items):
+def _default_workbook(values, project, env, work_items, use_case=None):
     xl = openpyxl()
     wb = xl.Workbook()
     ws = wb.active
@@ -103,9 +103,10 @@ def _default_workbook(values, project, env, work_items):
         assets.append([a["asset_id"], a["name"], a["owner"], a["uuid"], a["tat"]])
     onprem = wb.create_sheet("Shared services")
     onprem.append(["Service", "Field", "Value"])
+    from app.bmchelix import direction as _direction
     from app.bmchelix import inventory as _inventory
 
-    for slug in project.get("onprem_services") or []:
+    for slug in _direction.relevant(project, use_case)["services"]:
         for path, value in (_inventory.onprem_service_values(slug, env) or {}).items():
             onprem.append([slug, path, ", ".join(value) if isinstance(value, list) else value])
     for cell in onprem[1]:
@@ -158,7 +159,7 @@ def generate(project, env, plan, use_case, settings, work_items):
         wb, expected = dbx.build(project, env)
         used = ""
     else:
-        wb, expected = _default_workbook(values, project, env, work_items)
+        wb, expected = _default_workbook(values, project, env, work_items, use_case)
         used = ""
     folder = store.data_folder() / "excel" / project["code"]
     folder.mkdir(parents=True, exist_ok=True)

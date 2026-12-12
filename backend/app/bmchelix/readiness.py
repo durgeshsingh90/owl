@@ -8,7 +8,7 @@ Rule-set rules that cannot be checked automatically yet are returned as a list t
 import json
 import re
 
-from app.bmchelix import catalog, inventory, store
+from app.bmchelix import catalog, direction, inventory, store
 
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -49,8 +49,9 @@ def project_checks(project, settings, use_case):
         if use_case["status"] != "approved":
             out.append(check("P-07", "Use case is approved", False, f"{use_case['code']} is {use_case['status']}", "warn"))
         if use_case["reaches_onprem"]:
-            out.append(check("P-08", "On-prem zones chosen", bool(project.get("zones")),
-                             "This use case reaches on-prem; pick the zones involved"))
+            way = direction.of(use_case)
+            out.append(check("P-08", f"On-prem {'zones' if way == 'both' else way + ' zones'} chosen", bool(direction.relevant(project, use_case)["zones"]),
+                             f"This use case reaches on-prem; pick the {'' if way == 'both' else way + ' '}zones involved"))
     return out
 
 
@@ -109,15 +110,16 @@ def env_checks(project, env, settings, changes, use_case, extras=None):
                for a in accounts if (a["cloud"], a["account_id"].strip()) in others]
     out.append(check("E-LEAK", "Account not reused from another environment", not clashes, "; ".join(clashes)))
     located = {s["slug"]: s for s in inventory.onprem_services()}
-    chosen = {(z["site"], z["zone"]) for z in project.get("zones") or []}
-    for slug in project.get("onprem_services") or []:
+    scope = direction.relevant(project, use_case)
+    chosen = {(z["site"], z["zone"]) for z in scope["zones"]}
+    for slug in scope["services"]:
         svc = located.get(slug)
         svc_zones = [(svc["site"], z) for z in svc.get("zones") or []] if svc else []
         if svc_zones:
             # A service in several zones (API Gateway: EZ1-EZ3) needs at least one of them in scope.
             hit = [z for _, z in svc_zones if (svc["site"], z) in chosen]
             out.append(check("E-SVC-ZONE", f"{slug} zone ({svc['location']}) is in the project's on-prem zones", bool(hit),
-                             ", ".join(hit) if hit else "Tick it under Scope › On-prem zones"))
+                             ", ".join(hit) if hit else f"Tick it under Scope › On-prem {direction.of(use_case)} zones" if direction.of(use_case) != "both" else "Tick it under Scope › On-prem zones"))
         values = inventory.onprem_service_values(slug, env)
         if values is None:
             out.append(check("E-SVC", f"Shared service {slug} in On-prem services or AWS Inventory", False, "Not found; upload its JSON, or mark its AWS accounts as shared"))
