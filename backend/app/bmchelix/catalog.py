@@ -50,7 +50,7 @@ USE_CASES = [
      "Outbound internet access from an AWS account through the approved egress path.",
      "Internet egress / proxy", "approved", ["tags"], False),
     ("UC-10", "aws", "Firewall access request form",
-     "Raised for every project: Connectivity Additions, User Authenticated Access (an AD group reaching an AWS API endpoint, a .sep record, on 443/TCP), Connectivity Decom / Removals, and the Egress section.",
+     "Raised for every project: Connectivity Additions, User Authenticated Access (an AD group reaching an AWS API endpoint, a .sep record, on 443/TCP), and Connectivity Decom / Removals.",
      "On-prem firewall", "approved", [], True),
     ("AZ-1", "azure", "Egress: Azure subscription to Mastercard on-prem",
      "Traffic leaving an Azure subscription to services in Mastercard data centres.",

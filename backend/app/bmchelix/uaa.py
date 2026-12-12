@@ -157,13 +157,6 @@ def build(project, env, lookup=None):
         for c in range(1, 8):
             ws.cell(r, c).border = Border(left=thin, right=thin, top=thin, bottom=thin)
     row = 40
-    try:  # the Egress section: the EKS egress sheet of the project, in the same workbook
-        from app.bmchelix import eksegress
-
-        _, more = eksegress.build(project, env, into=wb)
-        expected.update(more)
-    except Exception as error:  # noqa: BLE001
-        v["notes"].append(f"Egress section could not be built: {error}")
     for n in v["notes"]:
         ws.cell(row, 1, f"Note: {n}").font = Font(italic=True, color="9C0006")
         row += 1

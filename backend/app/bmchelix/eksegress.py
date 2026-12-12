@@ -7,7 +7,7 @@ one pair of tables per deployable asset (port, and the endpoint flags). Whatever
 import json
 from contextlib import closing
 
-from app.bmchelix import catalog, inventory, sharedlink
+from app.bmchelix import catalog, externals, inventory, sharedlink
 
 TITLE = "Egress Connectivity from new dauuid through fine grain network policy"
 HOSTING = {"dev": "non-p", "stage": "non-p", "mtf": "prod", "prod": "prod"}
@@ -27,9 +27,8 @@ def services_of(saved):
 
 
 def ports_text(dau):
-    """The Mastercard endpoint ports of a dauuid: 443 always, and the AKMS / DCaaS port when it uses them."""
-    lines = [PORT] + [f"{LABELS[k]}: {v or '-'}" for k, v in services_of(dau.get("services")).items()]
-    return "\n".join(lines)
+    """The Mastercard endpoint ports of a dauuid: 443 always, then the ports of the on-prem egress services (API Gateway, AKMS, DCaaS...)."""
+    return dau.get("ports") or PORT
 
 
 def flags_of(saved):
@@ -84,6 +83,9 @@ def pick(project, env):
     found = clusters(account)
     if account and not found:
         notes.append(f"AWS Inventory has no EKS cluster for account {account}; sync that account.")
+    ext, ext_notes = externals.for_env(project, env)
+    notes += ext_notes
+    ports = ", ".join(dict.fromkeys([PORT] + [p for e in ext for p in e["ports"]]))
     assets = selected_assets(project)
     if not assets:
         notes.append("No tech assets selected for EKS egress.")
@@ -96,14 +98,14 @@ def pick(project, env):
         if why:
             notes.append(why)
         blocks.append({"asset_id": a.get("asset_id", ""), "name": a.get("name", ""), "assetuuid": a.get("uuid", ""), "cluster": cluster,
-                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", ""), "services": services_of(d.get("services")), "flags": flags_of(d.get("flags"))} for d in daus]})
+                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", ""), "services": {}, "ports": ports, "flags": flags_of(d.get("flags"))} for d in daus]})
     return {"hosting": HOSTING[env], "app_env": catalog.ENV_LABELS[env], "region": (region or "").upper(), "account_id": account,
-            "blocks": blocks, "notes": list(dict.fromkeys(notes))}
+            "blocks": blocks, "external": ext, "ports": ports, "notes": list(dict.fromkeys(notes))}
 
 
 def build(project, env, into=None):
     """(workbook, expected cells): sheet "Connectivity between dauuid's" and a Summary sheet. With `into` (a workbook), only the
-    egress sheet is added to it (the firewall access request form carries it as its Egress section)."""
+    egress sheet is added to it."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
@@ -174,7 +176,6 @@ def build(project, env, into=None):
             ws.cell(row, 2, dash(d["uuid"])).font = Font(size=13)
             ws.cell(row, 3, ports_text(d)).font = Font(size=13)
             ws.cell(row, 3).alignment = Alignment(horizontal="right", wrap_text=True)
-            ws.row_dimensions[row].height = 20 * (1 + len(d["services"]))
             expected[(ws.title, f"B{row}")] = dash(d["uuid"])
             row += 1
         box(top, row - 1, (2, 3))
@@ -208,7 +209,9 @@ def build(project, env, into=None):
         row += 1
         for d in daus:
             ws.cell(row, 2, dash(d["uuid"])).font = Font(size=13)
-            ws.cell(row, 3, "-").font = Font(size=13)
+            ws.cell(row, 3, "\n".join(externals.line(e) for e in v["external"]) or "-").font = Font(size=13)
+            ws.cell(row, 3).alignment = Alignment(wrap_text=True)
+            ws.row_dimensions[row].height = 20 * max(1, len(v["external"]))
             row += 1
         box(top, row - 1, (2, 3))
         row += 2

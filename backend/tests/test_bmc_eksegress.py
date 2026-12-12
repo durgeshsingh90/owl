@@ -60,12 +60,17 @@ class EksEgressTest(unittest.TestCase):
 
 class FlagsTest(unittest.TestCase):
     def test_defaults_and_changed_flags_reach_the_sheet(self):
-        project = {**PROJECT, "eks_scope": {"all": False, "assets": ["TA-1"]}, "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "dau-1", "services": {"AKMS": "9443", "DCaaS": ""},
+        project = {**PROJECT, "eks_scope": {"all": False, "assets": ["TA-1"]}, "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "dau-1",
                                                      "flags": {"dynamoDbGatewayEndpoint": True, "vpcEndpoints": False}}]}
-        with patch("app.bmchelix.eksegress.clusters", return_value=CLUSTERS):
+        project["egress"] = {"services": ["api-gw", "akms"], "zones": []}
+        values = {"api-gw": {"app_ip": "10.139.10.170", "ports[]": ["18443"]}, "akms": {"firewall_targets[]": ["10.1.1.5", "10.1.1.6/32"], "port": "5432"}}
+        with patch("app.bmchelix.eksegress.clusters", return_value=CLUSTERS), \
+                patch("app.bmchelix.inventory.onprem_services", return_value=[{"slug": "api-gw", "name": "API Gateway"}, {"slug": "akms", "name": "AKMS"}]), \
+                patch("app.bmchelix.inventory.onprem_service_values", side_effect=lambda slug, env: values[slug]):
             ws = eksegress.build(project, "dev")[0]["Connectivity between dauuid's"]
         cells = {c.value for row in ws.iter_rows() for c in row if c.value}
-        self.assertIn("443\nAKMS: 9443\nDCaaS attestation: 443", cells)
+        self.assertIn("443, 18443, 5432", cells)  # 443, then the ports of the egress services
+        self.assertIn("API Gateway: 10.139.10.170/32 TCP 18443;\nAKMS: 10.1.1.5/32, 10.1.1.6/32 TCP 5432;", cells)
         rows = {r[2].value: r[3].value for r in ws.iter_rows() if r[2].value in {"vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"}}
         self.assertEqual(rows, {"vpcEndpoints": "FALSE", "s3GatewayEndpoint": "TRUE", "dynamoDbGatewayEndpoint": "TRUE"})
         self.assertEqual(eksegress.flags_of(None), {"vpcEndpoints": True, "s3GatewayEndpoint": True, "dynamoDbGatewayEndpoint": False})

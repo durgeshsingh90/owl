@@ -92,8 +92,8 @@
     }).join("");
     const assets = (d.tech_assets || []).length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>Owner</th><th>UUID</th><th>TAT</th></tr></thead><tbody>${d.tech_assets.map(a =>
       `<tr><td class="mono">${esc(a.asset_id)}</td><td>${val(a.name)}</td><td>${val(a.owner)}</td><td class="mono">${val(a.uuid)}</td><td class="mono">${val(a.tat)}</td></tr>`).join("")}</tbody></table></div>` : dash;
-    const daus = (d.deployable_assets || []).length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Deployable asset</th><th>UUID (dauuid)</th><th>AKMS</th><th>DCaaS attestation</th></tr></thead><tbody>${d.deployable_assets.map(x =>
-      `<tr><td class="mono">${esc(x.tech_asset)}</td><td>${val(x.name)}</td><td class="mono">${val(x.uuid)}</td><td>${"AKMS" in (x.services || {}) ? esc(x.services.AKMS || "yes") : dash}</td><td>${"DCaaS" in (x.services || {}) ? "443" : dash}</td></tr>`).join("")}</tbody></table></div>` : dash;
+    const daus = (d.deployable_assets || []).length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Deployable asset</th><th>UUID (dauuid)</th></tr></thead><tbody>${d.deployable_assets.map(x =>
+      `<tr><td class="mono">${esc(x.tech_asset)}</td><td>${val(x.name)}</td><td class="mono">${val(x.uuid)}</td></tr>`).join("")}</tbody></table></div>` : dash;
     const text = (label, v) => String(v || "").trim() ? `<details class="kv-text"><summary>${esc(label)}</summary><p style="white-space:pre-wrap;margin:6px 0 0">${esc(v)}</p></details>` : "";
     return `<section class="card project-card">
       <div class="card-head"><div><h2 style="margin:0"><a href="#/project/${p.id}">${esc(p.name)}</a></h2>
@@ -322,14 +322,13 @@
               <td><button type="button" class="link-button" data-remove-asset="${i}" aria-label="Remove tech asset ${i + 1}">Remove</button></td></tr>`).join("")}</tbody></table></div>
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>Deployable assets</h2><p>Program › product › tech asset › deployable asset. Each deployable asset (dauuid) belongs to one tech asset.</p></div>
+          <section class="card"><div class="card-head"><div><h2>Deployable assets</h2><p>Program › product › tech asset › deployable asset. Each deployable asset (dauuid) belongs to one tech asset. AKMS, DCaaS attestation and API Gateway ports come from the Egress on-prem services above.</p></div>
             <button type="button" class="button small" id="add-da">Add deployable asset</button></div>
-            ${state.deployable_assets.length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>UUID (dauuid)</th><th>AKMS</th><th>DCaaS attestation</th><th>vpcEndpoints</th><th>s3GatewayEndpoint</th><th>dynamoDbGatewayEndpoint</th><th><span class="sr">Remove</span></th></tr></thead>
+            ${state.deployable_assets.length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>UUID (dauuid)</th><th>vpcEndpoints</th><th>s3GatewayEndpoint</th><th>dynamoDbGatewayEndpoint</th><th><span class="sr">Remove</span></th></tr></thead>
             <tbody>${state.deployable_assets.map((d, i) => `<tr>
               <td><select data-da="${i}" data-key="tech_asset" aria-label="Deployable asset ${i + 1} tech asset"><option value="">Pick a tech asset</option>${state.tech_assets.filter(a => a.asset_id).map(a => `<option value="${esc(a.asset_id)}"${a.asset_id === d.tech_asset ? " selected" : ""}>${esc(a.asset_id)}${a.name ? ` · ${esc(a.name)}` : ""}</option>`).join("")}</select></td>
               <td><input type="text" data-da="${i}" data-key="name" value="${esc(d.name)}" aria-label="Deployable asset ${i + 1} name"></td>
               <td><input type="text" class="mono" data-da="${i}" data-key="uuid" value="${esc(d.uuid)}" aria-label="Deployable asset ${i + 1} UUID" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></td>
-              ${["AKMS", "DCaaS"].map(k => `<td><label><input type="checkbox" data-daserv="${i}" data-serv="${k}"${k in (d.services || {}) ? " checked" : ""}> used</label>${k === "DCaaS" ? (k in (d.services || {}) ? ` <small class="muted">port 443</small>` : "") : k in (d.services || {}) ? ` <input type="text" class="mono" style="width:80px" data-daport="${i}" data-serv="${k}" value="${esc(d.services[k])}" placeholder="port" aria-label="Deployable asset ${i + 1} ${k} port">` : ""}</td>`).join("")}
               ${["vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"].map(f => `<td><select data-daflag="${i}" data-flag="${f}" aria-label="Deployable asset ${i + 1} ${f}"><option value="1"${d.flags[f] ? " selected" : ""}>TRUE</option><option value="0"${d.flags[f] ? "" : " selected"}>FALSE</option></select></td>`).join("")}
               <td><button type="button" class="link-button" data-remove-da="${i}">Remove</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">None yet.</p>`}
             <fieldset style="margin-top:12px"><legend>EKS egress (UC-5) covers</legend><div class="toggles">
@@ -438,10 +437,6 @@ ${["ingress", "egress"].filter(w => dirOf(uc) === "both" || dirOf(uc) === w).map
       form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
       form.querySelectorAll("[data-da]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.da][el.dataset.key] = el.value; }));
       form.querySelectorAll("[data-uaa]").forEach(el => el.addEventListener("input", () => { (state.uaa[el.dataset.uaa] = state.uaa[el.dataset.uaa] || {})[el.dataset.key] = el.value; }));
-      form.querySelectorAll("[data-daserv]").forEach(el => el.addEventListener("change", () => {
-        const d = state.deployable_assets[+el.dataset.daserv]; d.services = d.services || {};
-        if (el.checked) d.services[el.dataset.serv] = el.dataset.serv === "DCaaS" ? "443" : (d.services[el.dataset.serv] || ""); else delete d.services[el.dataset.serv]; render(); }));
-      form.querySelectorAll("[data-daport]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.daport].services[el.dataset.serv] = el.value; }));
       form.querySelectorAll("[data-daflag]").forEach(el => el.addEventListener("change", () => { state.deployable_assets[+el.dataset.daflag].flags[el.dataset.flag] = el.value === "1"; }));
       form.querySelectorAll("[data-remove-da]").forEach(el => el.addEventListener("click", () => { state.deployable_assets.splice(+el.dataset.removeDa, 1); render(); }));
       $("#add-da").addEventListener("click", () => { state.deployable_assets.push({tech_asset: state.tech_assets.length === 1 ? state.tech_assets[0].asset_id : "", name: "", uuid: "", services: {}, flags: DEFAULT_FLAGS()}); render(); });
@@ -879,7 +874,8 @@ ${["ingress", "egress"].filter(w => dirOf(uc) === "both" || dirOf(uc) === w).map
         return `<tr class="group"><th colspan="${d.envs.length + 1}">Tech asset ${esc(first.asset_id)}${first.name ? ` · ${esc(first.name)}` : ""}</th></tr>`
           + row("Assetuuid", v => v.blocks[i] ? c(v.blocks[i].assetuuid) : c(""))
           + row("Eks Cluster Name", v => v.blocks[i] ? c(v.blocks[i].cluster) : c(""))
-          + row("Mastercard endpoint ports", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + ` <small class="muted">443${Object.entries(x.services || {}).map(([k, p]) => `, ${k === "DCaaS" ? "DCaaS attestation" : k}: ${p || "-"}`).join("")}</small>`).join("<br>") : c(""))
+          + row("Mastercard endpoint ports", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + ` <small class="muted">${esc(x.ports || "443")}</small>`).join("<br>") : c(""))
+          + row("externalEndpoints (on-prem)", v => v.external && v.external.length ? v.external.map(e => `<span class="mono">${esc(e.name)}: ${esc(e.ips.join(", ") || "-")} TCP ${esc(e.ports.join(", ") || "-")}</span>`).join("<br>") : c(""))
           + row("vpcEndpoints / s3GatewayEndpoint / dynamoDbGatewayEndpoint", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + ` <small class="muted">${["vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"].map(f => x.flags[f] ? "TRUE" : "FALSE").join(" / ")}</small>`).join("<br>") : c(""))
           + row("Deployable assets (dauuid)", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + (x.name ? ` <small class="muted">${esc(x.name)}</small>` : "")).join("<br>") : c(""));
       }).join("");

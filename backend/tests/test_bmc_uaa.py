@@ -55,10 +55,9 @@ class UaaTest(unittest.TestCase):
 
 
 class FormTest(unittest.TestCase):
-    def test_form_carries_the_egress_section_and_every_env(self):
+    def test_form_has_no_egress_sheet_and_covers_every_env(self):
         wb, _ = uaa.build(PROJECT, "dev", lookup=lambda n: (IPS, ""))
-        self.assertIn("Connectivity between dauuid's", wb.sheetnames)
-        self.assertNotIn("Summary", wb.sheetnames)
+        self.assertEqual(wb.sheetnames, [uaa.SHEET])  # the EKS egress sheet belongs to UC-5
         with patch("app.api.bmc_helix.load_project", return_value=PROJECT), patch("app.bmchelix.store.ensure"), \
                 patch("app.bmchelix.uaa.lookup_now", return_value=(IPS, "")), patch("app.bmchelix.store.settings", return_value={}), patch("app.bmchelix.store.save_settings"):
             self.assertEqual(TestClient(app).get("/api/bmc-helix/uaa?project_id=1").json()["envs"], ["dev", "stage", "mtf", "prod"])
