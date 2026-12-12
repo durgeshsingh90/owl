@@ -36,6 +36,48 @@ def _vpc_of_endpoint(account, eps):
     return [{"vpc_id": v, "name": ""} for v in sorted(x for x in found if x)]
 
 
+def _vpc_texts(account):
+    """Every VPC of an account with the words it is named and tagged with."""
+    db, _ = inventory._aws_db()
+    if db is None:
+        return {}
+    from contextlib import closing
+    with closing(db):
+        try:
+            rows = db.execute("SELECT resource_id, name, data FROM resources WHERE account_id = ? AND type = 'ec2/vpcs'", (account,)).fetchall()
+        except Exception:  # noqa: BLE001
+            return {}
+    return {r["resource_id"]: sharedlink._text(r["name"], r["data"]) for r in rows}
+
+
+def choose_central(project, env, account, vpcs, eps):
+    """The centralized VPC of this project among the many in the centralized account, and why. In order of trust:
+    1. the VPC that already has a VPC endpoint to the project's endpoint service;
+    2. the VPC named or tagged with the project's own ids (application account, tech asset ids and UUIDs, deployable asset
+       UUIDs, product UUID/ID), the one with most hits, and when that ties, the one that also names the environment;
+    3. the only VPC, if there is just one.
+    Never a guess between several: the note says what to tag."""
+    held = _vpc_of_endpoint(account, eps)
+    if held:
+        return held, "it already holds a VPC endpoint to the application's endpoint service"
+    if len(vpcs) == 1:
+        return vpcs, ""
+    keys = {str(k).lower() for k in [project.get("product_uuid"), project.get("product_id"), *[a.get("account_id") for a in project.get("cloud_accounts", [])],
+                                     *[a.get("asset_id") for a in project.get("tech_assets", [])], *[a.get("uuid") for a in project.get("tech_assets", [])],
+                                     *[d.get("uuid") for d in project.get("deployable_assets", [])]] if k and len(str(k).strip()) >= 4}
+    texts = _vpc_texts(account)
+    score = {v["vpc_id"]: sum(k in texts.get(v["vpc_id"], "") for k in keys) for v in vpcs}
+    best = max(score.values(), default=0)
+    if best:
+        top = [v for v in vpcs if score[v["vpc_id"]] == best]
+        if len(top) > 1:
+            named = [v for v in top if env in sharedlink.env_in(texts.get(v["vpc_id"], ""))]
+            top = named if len(named) == 1 else top
+        if len(top) == 1:
+            return top, "it is tagged with this project's ids"
+    return [], ""
+
+
 def pick(project, env):
     """The values for one environment, and notes about whatever could not be found."""
     notes = []
@@ -64,14 +106,15 @@ def pick(project, env):
     else:
         central_account = known["account_id"]
         vpcs = inventory.aws_networks(central_account)
-        named = [v for v in vpcs if env in sharedlink.env_in(str(v["name"]).lower())]
-        chosen = named or _vpc_of_endpoint(central_account, eps) or (vpcs if len(vpcs) == 1 else [])
+        chosen, how = choose_central(project, env, central_account, vpcs, eps)
         central_vpc = sharedlink._first(v["vpc_id"] for v in chosen)
         if not vpcs:
             notes.append(f"AWS Inventory has no VPC for {profile} (account {central_account}); sync that account.")
         elif not chosen:
-            seen = "; ".join(f"{v['vpc_id']} ({v['name'] or 'no name'})" for v in vpcs)
-            notes.append(f"{profile} has {len(vpcs)} VPCs and none is named for {env}: {seen}. Name or tag the centralized VPC.")
+            notes.append(f"{profile} has {len(vpcs)} VPCs and none can be tied to this project (no VPC endpoint to its service, and none "
+                         f"tagged with its account, asset or deployable asset ids). Tag the centralized VPC with one of them.")
+        elif how:
+            notes.append(f"Centralized VPC chosen because {how}.")
     first = sharedlink._first
     return {"central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
             "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),

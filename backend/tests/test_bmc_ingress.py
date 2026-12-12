@@ -97,9 +97,18 @@ class CentralVpcTest(unittest.TestCase):
         two = [{"vpc_id": "vpc-1", "name": "", "region": "r"}, {"vpc_id": "vpc-2", "name": "", "region": "r"}]
         self.assertEqual(self.run_pick(two, via_endpoint=["vpc-2"])["central_vpc"], "vpc-2")
 
+    def test_the_vpc_tagged_with_the_project_ids_wins_among_many(self):
+        many = [{"vpc_id": f"vpc-{i}", "name": "dev", "region": "r"} for i in range(4)]
+        texts = {"vpc-0": "dev", "vpc-1": "dev 1", "vpc-2": "dev uuid-xyz-1234 1", "vpc-3": "dev"}
+        project = {**self.PROJECT, "tech_assets": [{"asset_id": "TA-9", "uuid": "uuid-xyz-1234"}]}
+        with patch("app.bmchelix.ingress._vpc_texts", return_value=texts):
+            self.assertEqual(ingress.choose_central(project, "dev", "9", many, [])[0][0]["vpc_id"], "vpc-2")
+            # all four named for dev and none tagged with the project: no guess
+            self.assertEqual(ingress.choose_central(self.PROJECT, "dev", "9", many, [])[0], [])
+
     def test_missing_vpc_says_why(self):
         two = [{"vpc_id": "vpc-1", "name": "a", "region": "r"}, {"vpc_id": "vpc-2", "name": "b", "region": "r"}]
         v = self.run_pick(two)
         self.assertEqual(v["central_vpc"], "")
-        self.assertTrue(any("vpc-1 (a); vpc-2 (b)" in n for n in v["notes"]))
+        self.assertTrue(any("2 VPCs and none can be tied" in n for n in v["notes"]))
         self.assertTrue(any("has no VPC" in n for n in self.run_pick([])["notes"]))
