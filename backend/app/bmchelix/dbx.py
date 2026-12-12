@@ -9,6 +9,8 @@ PORT = "443"
 # Databricks' published REST API (workspace) PrivateLink endpoint service per AWS region. Only the regions confirmed so far;
 # for another region the project holds the service id under Databricks (UC-7), which wins over this table.
 REST_API_SERVICE = {"us-east-1": "vpce-svc-09143d1e626de2f04"}
+# The Databricks workspace URL is static per environment. Dev is the one confirmed so far; it is used when none is typed on the project.
+WORKSPACE_URL = {"dev": "scs-dev-tasdbx.cloud.databricks.com"}
 OUTCOME = ["1 Create VPC endpoint in Source VPC", "2 Create a private hosted zone in source account Route53",
            "3 Create R53 records in Source VPC", "4 Create outbound rules in SG"]
 
@@ -54,7 +56,7 @@ def pick(project, env):
         notes.append("No AWS account is set for this environment on the project.")
     elif not acct.get("network_id"):
         notes.append("No VPC is set for this environment on the project.")
-    url = url_of(mine.get("url"))
+    url = url_of(mine.get("url") or WORKSPACE_URL.get(env))
     if not url:  # not typed on the project: the workspace record already in the account's Route 53, if there is one
         found = workspace_urls(acct.get("account_id", ""), env)
         url = "\n".join(url_of(n) for n in found)

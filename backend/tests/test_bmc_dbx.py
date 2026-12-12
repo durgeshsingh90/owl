@@ -32,14 +32,15 @@ class DbxTest(unittest.TestCase):
 
     def test_the_workspace_url_is_found_in_the_accounts_route53_when_not_typed(self):
         project = {**PROJECT, "dbx": {}}
-        with patch("app.bmchelix.dbx.workspace_urls", return_value=["scs-dev-tasdbx.cloud.databricks.com"]):
-            self.assertEqual(dbx.pick(project, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")
+        with patch("app.bmchelix.dbx.workspace_urls", return_value=["scs-stage-tasdbx.cloud.databricks.com"]):
+            self.assertEqual(dbx.pick(project, "stage")["url"], "https://scs-stage-tasdbx.cloud.databricks.com")
         with patch("app.bmchelix.dbx.workspace_urls", return_value=["a.cloud.databricks.com", "b.cloud.databricks.com"]):
-            v = dbx.pick(project, "dev")
+            v = dbx.pick(project, "stage")
         self.assertEqual(v["url"], "https://a.cloud.databricks.com\nhttps://b.cloud.databricks.com")
         self.assertTrue(any("2 Databricks workspace records" in n for n in v["notes"]))
         with patch("app.bmchelix.dbx.workspace_urls", return_value=[]):
-            self.assertEqual(dbx.pick(project, "dev")["url"], "")
+            self.assertEqual(dbx.pick(project, "stage")["url"], "")
+            self.assertEqual(dbx.pick(project, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")  # the static Dev URL
         self.assertEqual(dbx.pick(PROJECT, "dev")["url"], "https://scs-dev-tasdbx.cloud.databricks.com")  # typed one wins
 
     def test_the_projects_own_service_wins(self):
