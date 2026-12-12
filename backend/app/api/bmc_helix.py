@@ -817,7 +817,22 @@ def uaa_details(project_id: int):
         project = load_project(db, project_id)
     envs = list(catalog.ENVS)  # the form is raised for every project, every environment
     return {"project": {"id": project["id"], "name": project["name"], "code": project["code"]}, "envs": envs, "env_labels": catalog.ENV_LABELS,
-            "values": {e: uaa.pick(project, e) for e in envs}}
+            "values": {e: uaa.pick(project, e, lookup=uaa.cached) for e in envs}}
+
+
+@router.post("/uaa/refresh")
+def uaa_refresh(project_id: int, env: str = ""):
+    """Run nslookup now for the .sep record of one environment (or all of them) and remember the IPs found."""
+    from app.bmchelix import uaa
+
+    store.ensure()
+    with store.connection() as db:
+        project = load_project(db, project_id)
+    for e in ([env] if env else catalog.ENVS):
+        sep = str(((project.get("uaa") or {}).get(e) or {}).get("sep", "")).strip().rstrip(".")
+        if sep:
+            uaa.refresh(sep)
+    return uaa_details(project_id)
 
 
 @router.get("/uaa/export")

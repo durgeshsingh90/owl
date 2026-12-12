@@ -860,7 +860,7 @@
       const icon = e => ` <a class="icon-link" href="${API}/uaa/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(d.env_labels[e])} to Excel" aria-label="Export ${esc(d.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>`;
       const row = (label, f) => `<tr><th scope="row">${label}</th>${d.envs.map(e => `<td>${c(Array.isArray(d.values[e][f]) ? d.values[e][f].join("\n") : d.values[e][f])}</td>`).join("")}</tr>`;
       const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
-      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)} · Firewall access request form</h3><div class="table-box"><table class="found shared-link">
+      return `<div class="svc-box" style="margin-top:10px"><h3>Details for ${esc(d.project.code)} · Firewall access request form <button type="button" class="uaa-refresh" title="Run nslookup on every .sep record now" style="margin-left:8px">Refresh IPs</button></h3><div class="table-box"><table class="found shared-link">
         <thead><tr><th></th>${d.envs.map(e => `<th>${esc(d.env_labels[e])}${icon(e)}</th>`).join("")}</tr></thead><tbody>
         ${row("AD User Group Name", "ad_group")}${row("Destination Name", "destination")}${row("Destination IP (nslookup)", "ips")}${row("Destination Port", "port")}${row("Protocol", "protocol")}${row("Notes", "notes_text")}</tbody></table></div>
         <p class="muted" style="margin:6px 0 0;font-size:13px">The firewall access request form is raised for every project and carries Connectivity Additions, User Authenticated Access (this), Connectivity Decom / Removals and the Egress section. The export has all of them; only User Authenticated Access and Egress are filled in for now.</p>
@@ -1008,6 +1008,14 @@
       } catch (e) { alert(`Could not export: ${e.message}`); }
       delete dl.dataset.busy; dl.style.opacity = "";
     };
+    const uaaBox = $("#uc-UC-10");
+    if (uaaBox) uaaBox.addEventListener("click", async event => {
+      const btn = event.target.closest("button.uaa-refresh");
+      if (!btn) return;
+      btn.disabled = true; btn.textContent = "Resolving...";
+      try { await call(`/uaa/refresh?project_id=${encodeURIComponent(chosen)}`, "POST"); route(); }
+      catch (e) { btn.disabled = false; btn.textContent = "Refresh IPs"; alert(e.message); }
+    });
     for (const box of [links, $("#uc-UC-2"), $("#uc-UC-5"), $("#uc-UC-7"), $("#uc-UC-10")]) if (box) box.addEventListener("click", onExport);
     if (links) links.addEventListener("click", async event => {
       const el = event.target.closest("[data-copy]");

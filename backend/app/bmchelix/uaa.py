@@ -27,7 +27,41 @@ def parse_nslookup(text):
     return [a for a in dict.fromkeys(addresses) if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", a)]
 
 
+def _cache():
+    from app.bmchelix import store
+
+    try:
+        value = store.settings().get("uaa_ips")
+    except Exception:  # noqa: BLE001
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def cached(name):
+    """(addresses, problem) from the last successful nslookup of this record; no lookup is run."""
+    ips = _cache().get(name) or []
+    return (list(ips), "") if ips else ([], f"{name} has not been resolved yet: press Refresh IPs.")
+
+
+def refresh(name):
+    """Run nslookup now and keep the answer when there is one, so the page and the Excel have it from then on."""
+    from app.bmchelix import store
+
+    ips, problem = lookup_now(name)
+    if ips:
+        cache = {k: v for k, v in _cache().items() if isinstance(v, list)}
+        cache[name] = ips
+        store.save_settings({"uaa_ips": cache})
+    return ips, problem
+
+
 def resolve(name):
+    """What the Excel uses: the remembered answer, else a lookup now."""
+    ips, problem = cached(name)
+    return (ips, "") if ips else refresh(name)
+
+
+def lookup_now(name):
     """(addresses, problem) for a record name, by nslookup on the machine OWL runs on."""
     try:
         p = subprocess.run(["nslookup", name], capture_output=True, text=True, timeout=10)

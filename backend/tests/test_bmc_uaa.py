@@ -45,9 +45,10 @@ class UaaTest(unittest.TestCase):
         self.assertEqual(ws["A2"].value, "Connectivity Additions")
         self.assertEqual(ws["A16"].value, "User Authenticated Access")
         with patch("app.api.bmc_helix.load_project", return_value=PROJECT), patch("app.bmchelix.store.ensure"), \
-                patch("app.bmchelix.uaa.resolve", return_value=(IPS, "")):
+                patch("app.bmchelix.uaa.lookup_now", return_value=(IPS, "")), patch("app.bmchelix.store.settings", return_value={}), patch("app.bmchelix.store.save_settings"):
             c = TestClient(app)
-            self.assertEqual(c.get("/api/bmc-helix/uaa?project_id=1").json()["values"]["dev"]["ips"], IPS)
+            self.assertEqual(c.get("/api/bmc-helix/uaa?project_id=1").json()["values"]["dev"]["ips"], [])  # the page never runs nslookup
+            self.assertEqual(c.post("/api/bmc-helix/uaa/refresh?project_id=1&env=dev").status_code, 200)
             x = c.get("/api/bmc-helix/uaa/export?project_id=1&env=dev")
             self.assertEqual(x.status_code, 200)
             load_workbook(io.BytesIO(x.content))
@@ -59,5 +60,26 @@ class FormTest(unittest.TestCase):
         self.assertIn("Connectivity between dauuid's", wb.sheetnames)
         self.assertNotIn("Summary", wb.sheetnames)
         with patch("app.api.bmc_helix.load_project", return_value=PROJECT), patch("app.bmchelix.store.ensure"), \
-                patch("app.bmchelix.uaa.resolve", return_value=(IPS, "")):
+                patch("app.bmchelix.uaa.lookup_now", return_value=(IPS, "")), patch("app.bmchelix.store.settings", return_value={}), patch("app.bmchelix.store.save_settings"):
             self.assertEqual(TestClient(app).get("/api/bmc-helix/uaa?project_id=1").json()["envs"], ["dev", "stage", "mtf", "prod"])
+
+
+class RefreshTest(unittest.TestCase):
+    def test_refresh_remembers_and_the_page_reads_the_memory(self):
+        saved = {}
+        with patch("app.bmchelix.store.settings", side_effect=lambda: dict(saved)), \
+                patch("app.bmchelix.store.save_settings", side_effect=lambda d: saved.update(d)), \
+                patch("app.bmchelix.uaa.lookup_now", return_value=(IPS, "")) as now:
+            self.assertEqual(uaa.cached("x.sep")[0], [])
+            self.assertEqual(uaa.refresh("x.sep")[0], IPS)
+            self.assertEqual(uaa.cached("x.sep")[0], IPS)
+            self.assertEqual(uaa.resolve("x.sep")[0], IPS)
+            self.assertEqual(now.call_count, 1)  # resolve used the memory
+
+    def test_a_failed_lookup_is_not_remembered(self):
+        saved = {}
+        with patch("app.bmchelix.store.settings", side_effect=lambda: dict(saved)), \
+                patch("app.bmchelix.store.save_settings", side_effect=lambda d: saved.update(d)), \
+                patch("app.bmchelix.uaa.lookup_now", return_value=([], "timed out")):
+            self.assertEqual(uaa.refresh("x.sep"), ([], "timed out"))
+            self.assertEqual(saved, {})
