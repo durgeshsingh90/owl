@@ -27,6 +27,24 @@ def service_of(region, override):
     return svc if svc.startswith("com.amazonaws.vpce.") else f"com.amazonaws.vpce.{region}.{svc}"
 
 
+def workspace_urls(account_id, env):
+    """The Databricks workspace hostnames already in the account's Route 53 (a record under cloud.databricks.com), for the
+    environment: when several, those that name it. Only there once the private hosted zone has been created."""
+    from contextlib import closing
+
+    from app.bmchelix import inventory, sharedlink
+
+    if not account_id:
+        return []
+    db, _ = inventory._aws_db()
+    if db is None:
+        return []
+    with closing(db):
+        names = sorted({n for n, _ in sharedlink._records(db, account_id) if n.endswith(".cloud.databricks.com") and "*" not in n})
+    named = [n for n in names if env in sharedlink.env_in(n.lower())]
+    return named or names
+
+
 def pick(project, env):
     notes = []
     acct = next((a for a in project.get("cloud_accounts", []) if a["env"] == env and a["cloud"] == "aws"), None) or {}
@@ -37,8 +55,13 @@ def pick(project, env):
     elif not acct.get("network_id"):
         notes.append("No VPC is set for this environment on the project.")
     url = url_of(mine.get("url"))
+    if not url:  # not typed on the project: the workspace record already in the account's Route 53, if there is one
+        found = workspace_urls(acct.get("account_id", ""), env)
+        url = "\n".join(url_of(n) for n in found)
+        if len(found) > 1:
+            notes.append(f"{len(found)} Databricks workspace records in the account for this environment; type the right one under Databricks on the project.")
     if not url:
-        notes.append("No Databricks workspace URL for this environment; add it under Databricks on the project.")
+        notes.append("No Databricks workspace URL for this environment: none typed on the project and no record under cloud.databricks.com in the account's Route 53 yet. Add it under Databricks on the project.")
     service = service_of(region, mine.get("service"))
     if not service:
         notes.append(f"No Databricks endpoint service known for region {region or '(not set)'}; add it under Databricks on the project.")
@@ -83,7 +106,7 @@ def build(project, env):
             cell.number_format = "@"
             cell.font = Font(size=14)
             cell.alignment = Alignment(horizontal="right", wrap_text=True)
-            if str(val).startswith("https://"):
+            if str(val).startswith("https://") and "\n" not in str(val):
                 cell.hyperlink = val
                 cell.font = Font(size=14, underline="single", color="0563C1")
             expected[(ws.title, f"C{row}")] = val

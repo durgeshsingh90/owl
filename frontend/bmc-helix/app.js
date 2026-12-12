@@ -280,7 +280,7 @@
             </fieldset>
           </section>
 
-          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Each environment's workspace URL; the endpoint service is only needed for a region other than us-east-1.</p></div></div>
+          <section class="card"><div class="card-head"><div><h2>Databricks</h2><p>For AWS account to Databricks SaaS (UC-7). Each environment's workspace URL. Leave it empty and OWL uses the workspace record already in that account's Route 53, if there is one. The endpoint service is only needed for a region other than us-east-1.</p></div></div>
             ${state.envs.length ? `<div class="table-box"><table><thead><tr><th>Env</th><th>Workspace URL</th><th>VPC endpoint service (optional)</th></tr></thead><tbody>${state.envs.map(e => `<tr><td>${esc(ENV_LABEL[e])}</td>
               <td><input type="text" data-dbx="${e}" data-key="url" value="${esc((state.dbx[e] || {}).url || "")}" placeholder="https://scs-dev-tasdbx.cloud.databricks.com" aria-label="${esc(ENV_LABEL[e])} Databricks workspace URL"></td>
               <td><input type="text" class="mono" data-dbx="${e}" data-key="service" value="${esc((state.dbx[e] || {}).service || "")}" placeholder="vpce-svc-… or com.amazonaws.vpce.<region>.vpce-svc-…" aria-label="${esc(ENV_LABEL[e])} Databricks endpoint service"></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Pick the environments first.</p>`}
@@ -855,7 +855,7 @@
       if (!chosen) return `<p class="muted" style="margin:10px 0 0;font-size:13px">Pick a project at the top to see its UC-7 details here.</p>`;
       const d = await call(`/dbx?project_id=${encodeURIComponent(chosen)}`);
       if (!d.envs.length) return `<p class="muted" style="margin:10px 0 0;font-size:13px">This project has no AWS account set for any environment.</p>`;
-      const c = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
+      const c = v => v ? String(v).split("\n").map(x => `<span class="mono copy" data-copy="${esc(x)}" title="Click to copy">${esc(x)}</span>`).join("<br>") : `<span class="muted">-</span>`;
       const icon = e => ` <a class="icon-link" href="${API}/dbx/export?project_id=${encodeURIComponent(chosen)}&env=${e}" download title="Export ${esc(d.env_labels[e])} to Excel" aria-label="Export ${esc(d.env_labels[e])} to Excel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg></a>`;
       const row = (label, f) => `<tr><th scope="row">${label}</th>${d.envs.map(e => `<td>${c(d.values[e][f])}</td>`).join("")}</tr>`;
       const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
