@@ -50,31 +50,54 @@ def _vpc_texts(account):
     return {r["resource_id"]: sharedlink._text(r["name"], r["data"]) for r in rows}
 
 
+def _nlb_vpcs(account):
+    """VPC ids that hold a network load balancer in the account: the centralized NLB's VPC."""
+    db, _ = inventory._aws_db()
+    if db is None:
+        return []
+    from contextlib import closing
+    import json
+    found = set()
+    with closing(db):
+        try:
+            rows = db.execute("SELECT vpc_id, data FROM resources WHERE account_id = ? AND type = 'elbv2/load_balancers'", (account,)).fetchall()
+        except Exception:  # noqa: BLE001
+            return []
+    for r in rows:
+        try:
+            kind = json.loads(r["data"] or "{}").get("Type", "network")
+        except ValueError:
+            kind = "network"
+        if r["vpc_id"] and str(kind).lower() == "network":
+            found.add(r["vpc_id"])
+    return sorted(found)
+
+
 def choose_central(project, env, account, vpcs, eps):
-    """The centralized VPC of this project among the many in the centralized account, and why. In order of trust:
-    1. the VPC that already has a VPC endpoint to the project's endpoint service;
-    2. the VPC named or tagged with the project's own ids (application account, tech asset ids and UUIDs, deployable asset
-       UUIDs, product UUID/ID), the one with most hits, and when that ties, the one that also names the environment;
-    3. the only VPC, if there is just one.
-    Never a guess between several: the note says what to tag."""
-    held = _vpc_of_endpoint(account, eps)
-    if held:
-        return held, "it already holds a VPC endpoint to the application's endpoint service"
-    if len(vpcs) == 1:
-        return vpcs, ""
+    """The centralized VPC: the one in the centralized account that holds the centralized NLB (network load balancer) for
+    ingress. If several VPCs hold one, the one named for the environment, then the one tagged with the project's own
+    ids, then the one that already has a VPC endpoint to the project's endpoint service. Never a guess between several."""
+    nlb = [v for v in vpcs if v["vpc_id"] in set(_nlb_vpcs(account))]
+    pool, why = (nlb, "it holds the centralized NLB") if nlb else (vpcs, "")
+    if len(pool) == 1:
+        return pool, why
+    texts = _vpc_texts(account)
+    named = [v for v in pool if env in sharedlink.env_in(texts.get(v["vpc_id"], str(v["name"]).lower()))]
+    if len(named) == 1:
+        return named, why + " and is named for the environment"
+    pool = named or pool
     keys = {str(k).lower() for k in [project.get("product_uuid"), project.get("product_id"), *[a.get("account_id") for a in project.get("cloud_accounts", [])],
                                      *[a.get("asset_id") for a in project.get("tech_assets", [])], *[a.get("uuid") for a in project.get("tech_assets", [])],
                                      *[d.get("uuid") for d in project.get("deployable_assets", [])]] if k and len(str(k).strip()) >= 4}
-    texts = _vpc_texts(account)
-    score = {v["vpc_id"]: sum(k in texts.get(v["vpc_id"], "") for k in keys) for v in vpcs}
+    score = {v["vpc_id"]: sum(k in texts.get(v["vpc_id"], "") for k in keys) for v in pool}
     best = max(score.values(), default=0)
-    if best:
-        top = [v for v in vpcs if score[v["vpc_id"]] == best]
-        if len(top) > 1:
-            named = [v for v in top if env in sharedlink.env_in(texts.get(v["vpc_id"], ""))]
-            top = named if len(named) == 1 else top
-        if len(top) == 1:
-            return top, "it is tagged with this project's ids"
+    top = [v for v in pool if score[v["vpc_id"]] == best] if best else []
+    if len(top) == 1:
+        return top, why + " and is tagged with this project's ids"
+    held = {v["vpc_id"] for v in _vpc_of_endpoint(account, eps)}
+    top = [v for v in pool if v["vpc_id"] in held]
+    if len(top) == 1:
+        return top, why + " and already has a VPC endpoint to the application's endpoint service"
     return [], ""
 
 
@@ -100,18 +123,13 @@ def pick(project, env):
                 eps = [e for e in eps if e.get("record_names")]
     profile = f"{CENTRAL_BASE}-{sharedlink.ACCOUNT_OF_ENV[env]}"
     known = next((a for a in inventory.aws_accounts()["accounts"] if (a.get("profile") or "").lower() == profile), None)
-    central_account, central_vpc, central_options, central_pin = "", "", [], ""
+    central_account, central_vpc = "", ""
     if known is None:
         notes.append(f"{profile} is not in AWS Inventory.")
     else:
         central_account = known["account_id"]
         vpcs = inventory.aws_networks(central_account)
-        central_options = vpcs
-        central_pin = ((sharedlink._pins().get("UC-2 central") or {}).get(env, ""))
-        if central_pin:  # a VPC picked in the page wins over every rule
-            chosen, how = [{"vpc_id": central_pin, "name": ""}], ""
-        else:
-            chosen, how = choose_central(project, env, central_account, vpcs, eps)
+        chosen, how = choose_central(project, env, central_account, vpcs, eps)
         central_vpc = sharedlink._first(v["vpc_id"] for v in chosen)
         if not vpcs:
             notes.append(f"AWS Inventory has no VPC for {profile} (account {central_account}); sync that account.")
@@ -121,7 +139,7 @@ def pick(project, env):
         elif how:
             notes.append(f"Centralized VPC chosen because {how}.")
     first = sharedlink._first
-    return {"central_options": central_options, "central_pin": central_pin, "central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
+    return {"central_account": central_account, "central_vpc": central_vpc, "app_account": app_account, "app_vpc": app_vpc,
             "dns": first(n for e in eps for n in (e.get("record_names") or [e.get("dns_name")])),
             "nlb": first(e.get("lb_dns") for e in eps), "service_id": first(e.get("endpoint_service_name") for e in eps),
             "port": first(p for e in eps for p in e.get("ports", [])), "notes": notes}
