@@ -16,6 +16,20 @@ PORT = "443"
 FLAGS = (("vpcEndpoints", True), ("s3GatewayEndpoint", True), ("dynamoDbGatewayEndpoint", False))
 
 
+EXTRA_SERVICES = ("AKMS", "DCaaS")  # when a dauuid uses one, its own port goes on the sheet too
+
+
+def services_of(saved):
+    """The extra services a deployable asset uses, with their port (empty until it is known)."""
+    return {k: str(v or "").strip() for k, v in (saved or {}).items() if k in EXTRA_SERVICES}
+
+
+def ports_text(dau):
+    """The Mastercard endpoint ports of a dauuid: 443 always, and the AKMS / DCaaS port when it uses them."""
+    lines = [PORT] + [f"{k}: {v or '-'}" for k, v in services_of(dau.get("services")).items()]
+    return "\n".join(lines)
+
+
 def flags_of(saved):
     """The three flags of a deployable asset as booleans: what was saved, else the sheet's default."""
     saved = saved or {}
@@ -80,7 +94,7 @@ def pick(project, env):
         if why:
             notes.append(why)
         blocks.append({"asset_id": a.get("asset_id", ""), "name": a.get("name", ""), "assetuuid": a.get("uuid", ""), "cluster": cluster,
-                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", ""), "port": d.get("port") or PORT, "flags": flags_of(d.get("flags"))} for d in daus]})
+                       "daus": [{"name": d.get("name", ""), "uuid": d.get("uuid", ""), "services": services_of(d.get("services")), "flags": flags_of(d.get("flags"))} for d in daus]})
     return {"hosting": HOSTING[env], "app_env": catalog.ENV_LABELS[env], "region": (region or "").upper(), "account_id": account,
             "blocks": blocks, "notes": list(dict.fromkeys(notes))}
 
@@ -139,7 +153,7 @@ def build(project, env):
         pairs([("Hosting env", v["hosting"]), ("Application env", v["app_env"]), ("Region", v["region"]), ("Eks Cluster Name", b["cluster"]),
                ("Assetuuid", b["assetuuid"]), ("Account ID", v["account_id"])])
         row += 2
-        daus = b["daus"] or [{"name": "", "uuid": "", "port": PORT, "flags": flags_of(None)}]
+        daus = b["daus"] or [{"name": "", "uuid": "", "services": {}, "flags": flags_of(None)}]
         top = row
         ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
         ws.cell(row, 2, "For Egress connectivity from DAUUID to Components outside EKS").font = Font(bold=True, size=13)
@@ -151,8 +165,9 @@ def build(project, env):
         row += 1
         for d in daus:
             ws.cell(row, 2, dash(d["uuid"])).font = Font(size=13)
-            ws.cell(row, 3, d["port"]).font = Font(size=13)
-            ws.cell(row, 3).alignment = Alignment(horizontal="right")
+            ws.cell(row, 3, ports_text(d)).font = Font(size=13)
+            ws.cell(row, 3).alignment = Alignment(horizontal="right", wrap_text=True)
+            ws.row_dimensions[row].height = 20 * (1 + len(d["services"]))
             expected[(ws.title, f"B{row}")] = dash(d["uuid"])
             row += 1
         box(top, row - 1, (2, 3))
@@ -182,9 +197,9 @@ def build(project, env):
         row += 1
     summary.append(["Tech asset", "Assetuuid", "EKS cluster", "Deployable asset", "Dauuid", "Account ID", "Region", "Port", *[f for f, _ in FLAGS]])
     for b in v["blocks"]:
-        for d in b["daus"] or [{"name": "", "uuid": "", "port": PORT, "flags": flags_of(None)}]:
+        for d in b["daus"] or [{"name": "", "uuid": "", "services": {}, "flags": flags_of(None)}]:
             summary.append([dash(b["name"] or b["asset_id"]), dash(b["assetuuid"]), dash(b["cluster"]), dash(d["name"]), dash(d["uuid"]),
-                            dash(v["account_id"]), dash(v["region"]), d["port"], *["TRUE" if d["flags"][f] else "FALSE" for f, _ in FLAGS]])
+                            dash(v["account_id"]), dash(v["region"]), ports_text(d).replace("\n", ", "), *["TRUE" if d["flags"][f] else "FALSE" for f, _ in FLAGS]])
     for cell in summary[1]:
         cell.font = Font(bold=True)
     for col in "ABCDEFGHIJK":

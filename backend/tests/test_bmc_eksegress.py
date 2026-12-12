@@ -60,12 +60,12 @@ class EksEgressTest(unittest.TestCase):
 
 class FlagsTest(unittest.TestCase):
     def test_defaults_and_changed_flags_reach_the_sheet(self):
-        project = {**PROJECT, "eks_scope": {"all": False, "assets": ["TA-1"]}, "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "dau-1", "port": "8443",
+        project = {**PROJECT, "eks_scope": {"all": False, "assets": ["TA-1"]}, "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "dau-1", "services": {"AKMS": "9443", "DCaaS": ""},
                                                      "flags": {"dynamoDbGatewayEndpoint": True, "vpcEndpoints": False}}]}
         with patch("app.bmchelix.eksegress.clusters", return_value=CLUSTERS):
             ws = eksegress.build(project, "dev")[0]["Connectivity between dauuid's"]
         cells = {c.value for row in ws.iter_rows() for c in row if c.value}
-        self.assertIn("8443", cells)
+        self.assertIn("443\nAKMS: 9443\nDCaaS: -", cells)
         rows = {r[2].value: r[3].value for r in ws.iter_rows() if r[2].value in {"vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"}}
         self.assertEqual(rows, {"vpcEndpoints": "FALSE", "s3GatewayEndpoint": "TRUE", "dynamoDbGatewayEndpoint": "TRUE"})
         self.assertEqual(eksegress.flags_of(None), {"vpcEndpoints": True, "s3GatewayEndpoint": True, "dynamoDbGatewayEndpoint": False})
@@ -81,10 +81,10 @@ class ProjectDeployableAssetsTest(unittest.TestCase):
                 store._ready.clear()
                 c = TestClient(app)
                 body = {"name": "x", "program_name": "p", "product_name": "q", "tech_assets": [{"asset_id": "TA-1", "name": "n"}],
-                        "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "u", "port": "8443", "flags": {"s3GatewayEndpoint": False}}], "eks_scope": {"all": False, "assets": ["TA-1"]}}
+                        "deployable_assets": [{"tech_asset": "TA-1", "name": "d", "uuid": "u", "services": {"AKMS": "9443", "Other": "1"}, "flags": {"s3GatewayEndpoint": False}}], "eks_scope": {"all": False, "assets": ["TA-1"]}}
                 r = c.post("/api/bmc-helix/projects", json=body)
                 self.assertEqual(r.status_code, 200, r.text)
                 p = c.get(f"/api/bmc-helix/projects/{r.json()['project']['id']}").json()["project"]
-                self.assertEqual(p["deployable_assets"], [{"tech_asset": "TA-1", "name": "d", "uuid": "u", "port": "8443",
+                self.assertEqual(p["deployable_assets"], [{"tech_asset": "TA-1", "name": "d", "uuid": "u", "services": {"AKMS": "9443"},
                                                            "flags": {"vpcEndpoints": True, "s3GatewayEndpoint": False, "dynamoDbGatewayEndpoint": False}}])
                 self.assertEqual(p["eks_scope"], {"all": False, "assets": ["TA-1"]})

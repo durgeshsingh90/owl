@@ -39,7 +39,7 @@ class DeployableAsset(BaseModel):
     tech_asset: str = Field("", max_length=200)  # the asset id of the tech asset it belongs to
     name: str = Field("", max_length=300)
     uuid: str = Field("", max_length=100)  # the dauuid
-    port: str = Field("443", max_length=100)  # Mastercard endpoint port (port on which the destination is listening)
+    services: dict[str, str] = Field(default_factory=dict)  # AKMS / DCaaS the dauuid uses, with their port; port 443 itself is always there
     flags: dict[str, bool] = Field(default_factory=dict)  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint; missing: the sheet's defaults
 
 
@@ -251,13 +251,17 @@ def load_project(db, project_id):
     from app.bmchelix import eksegress
 
     project["deployable_assets"] = []
-    for r in db.execute("SELECT tech_asset, name, uuid, port, flags FROM deployable_assets WHERE project_id = ? ORDER BY position", (project_id,)):
+    for r in db.execute("SELECT tech_asset, name, uuid, flags, services FROM deployable_assets WHERE project_id = ? ORDER BY position", (project_id,)):
         try:
             saved = json.loads(r["flags"] or "{}")
         except ValueError:
             saved = {}
+        try:
+            extra = json.loads(r["services"] or "{}")
+        except ValueError:
+            extra = {}
         project["deployable_assets"].append({"tech_asset": r["tech_asset"], "name": r["name"], "uuid": r["uuid"],
-                                             "port": r["port"] or eksegress.PORT, "flags": eksegress.flags_of(saved)})
+                                             "flags": eksegress.flags_of(saved), "services": eksegress.services_of(extra)})
     try:
         scope = json.loads(project.get("eks_scope") or "{}")
     except ValueError:
@@ -337,9 +341,9 @@ def write_project(db, project_id, value: ProjectIn):
         if da.name.strip() or da.uuid.strip():
             from app.bmchelix import eksegress
 
-            db.execute("INSERT INTO deployable_assets (project_id, position, tech_asset, name, uuid, port, flags) VALUES (?,?,?,?,?,?,?)",
-                       (project_id, i, da.tech_asset.strip(), da.name.strip(), da.uuid.strip(), da.port.strip() or eksegress.PORT,
-                        json.dumps(eksegress.flags_of(da.flags))))
+            db.execute("INSERT INTO deployable_assets (project_id, position, tech_asset, name, uuid, port, flags, services) VALUES (?,?,?,?,?,?,?,?)",
+                       (project_id, i, da.tech_asset.strip(), da.name.strip(), da.uuid.strip(), eksegress.PORT,
+                        json.dumps(eksegress.flags_of(da.flags)), json.dumps(eksegress.services_of(da.services))))
     db.execute("DELETE FROM cloud_accounts WHERE project_id = ?", (project_id,))
     seen = set()
     for account in value.cloud_accounts:

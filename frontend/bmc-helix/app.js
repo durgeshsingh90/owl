@@ -126,7 +126,7 @@
     const state = JSON.parse(JSON.stringify(project));
     const DEFAULT_FLAGS = () => ({vpcEndpoints: true, s3GatewayEndpoint: true, dynamoDbGatewayEndpoint: false});  // the sheet's defaults
     if (!state.deployable_assets) state.deployable_assets = [];
-    state.deployable_assets.forEach(d => { d.port = d.port || "443"; d.flags = {...DEFAULT_FLAGS(), ...(d.flags || {})}; });
+    state.deployable_assets.forEach(d => { d.services = d.services || {}; d.flags = {...DEFAULT_FLAGS(), ...(d.flags || {})}; });
     if (!state.eks_scope) state.eks_scope = {all: true, assets: []};
     state.onprem_services = state.onprem_services || [];
     // What is typed is kept in this browser until it is saved, so a reload or a closed tab loses nothing.
@@ -264,12 +264,12 @@
 
           <section class="card"><div class="card-head"><div><h2>Deployable assets</h2><p>Program › product › tech asset › deployable asset. Each deployable asset (dauuid) belongs to one tech asset.</p></div>
             <button type="button" class="button small" id="add-da">Add deployable asset</button></div>
-            ${state.deployable_assets.length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>UUID (dauuid)</th><th>Endpoint port</th><th>vpcEndpoints</th><th>s3GatewayEndpoint</th><th>dynamoDbGatewayEndpoint</th><th><span class="sr">Remove</span></th></tr></thead>
+            ${state.deployable_assets.length ? `<div class="table-box"><table><thead><tr><th>Tech asset</th><th>Name</th><th>UUID (dauuid)</th><th>AKMS</th><th>DCaaS</th><th>vpcEndpoints</th><th>s3GatewayEndpoint</th><th>dynamoDbGatewayEndpoint</th><th><span class="sr">Remove</span></th></tr></thead>
             <tbody>${state.deployable_assets.map((d, i) => `<tr>
               <td><select data-da="${i}" data-key="tech_asset" aria-label="Deployable asset ${i + 1} tech asset"><option value="">Pick a tech asset</option>${state.tech_assets.filter(a => a.asset_id).map(a => `<option value="${esc(a.asset_id)}"${a.asset_id === d.tech_asset ? " selected" : ""}>${esc(a.asset_id)}${a.name ? ` · ${esc(a.name)}` : ""}</option>`).join("")}</select></td>
               <td><input type="text" data-da="${i}" data-key="name" value="${esc(d.name)}" aria-label="Deployable asset ${i + 1} name"></td>
               <td><input type="text" class="mono" data-da="${i}" data-key="uuid" value="${esc(d.uuid)}" aria-label="Deployable asset ${i + 1} UUID" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></td>
-              <td><input type="text" class="mono" style="width:80px" data-da="${i}" data-key="port" value="${esc(d.port)}" aria-label="Deployable asset ${i + 1} endpoint port"></td>
+              ${["AKMS", "DCaaS"].map(k => `<td><label><input type="checkbox" data-daserv="${i}" data-serv="${k}"${k in (d.services || {}) ? " checked" : ""}> used</label>${k in (d.services || {}) ? ` <input type="text" class="mono" style="width:80px" data-daport="${i}" data-serv="${k}" value="${esc(d.services[k])}" placeholder="port" aria-label="Deployable asset ${i + 1} ${k} port">` : ""}</td>`).join("")}
               ${["vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"].map(f => `<td><select data-daflag="${i}" data-flag="${f}" aria-label="Deployable asset ${i + 1} ${f}"><option value="1"${d.flags[f] ? " selected" : ""}>TRUE</option><option value="0"${d.flags[f] ? "" : " selected"}>FALSE</option></select></td>`).join("")}
               <td><button type="button" class="link-button" data-remove-da="${i}">Remove</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">None yet.</p>`}
             <fieldset style="margin-top:12px"><legend>EKS egress (UC-5) covers</legend><div class="toggles">
@@ -391,9 +391,13 @@
       }));
       form.querySelectorAll("[data-remove-asset]").forEach(el => el.addEventListener("click", () => { state.tech_assets.splice(+el.dataset.removeAsset, 1); render(); }));
       form.querySelectorAll("[data-da]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.da][el.dataset.key] = el.value; }));
+      form.querySelectorAll("[data-daserv]").forEach(el => el.addEventListener("change", () => {
+        const d = state.deployable_assets[+el.dataset.daserv]; d.services = d.services || {};
+        if (el.checked) d.services[el.dataset.serv] = d.services[el.dataset.serv] || ""; else delete d.services[el.dataset.serv]; render(); }));
+      form.querySelectorAll("[data-daport]").forEach(el => el.addEventListener("input", () => { state.deployable_assets[+el.dataset.daport].services[el.dataset.serv] = el.value; }));
       form.querySelectorAll("[data-daflag]").forEach(el => el.addEventListener("change", () => { state.deployable_assets[+el.dataset.daflag].flags[el.dataset.flag] = el.value === "1"; }));
       form.querySelectorAll("[data-remove-da]").forEach(el => el.addEventListener("click", () => { state.deployable_assets.splice(+el.dataset.removeDa, 1); render(); }));
-      $("#add-da").addEventListener("click", () => { state.deployable_assets.push({tech_asset: state.tech_assets.length === 1 ? state.tech_assets[0].asset_id : "", name: "", uuid: "", port: "443", flags: DEFAULT_FLAGS()}); render(); });
+      $("#add-da").addEventListener("click", () => { state.deployable_assets.push({tech_asset: state.tech_assets.length === 1 ? state.tech_assets[0].asset_id : "", name: "", uuid: "", services: {}, flags: DEFAULT_FLAGS()}); render(); });
       form.querySelectorAll("[name=eks_all]").forEach(el => el.addEventListener("change", () => { state.eks_scope.all = el.value === "1"; render(); }));
       form.querySelectorAll("[data-eks]").forEach(el => el.addEventListener("change", () => {
         const set = new Set(state.eks_scope.assets); el.checked ? set.add(el.dataset.eks) : set.delete(el.dataset.eks); state.eks_scope.assets = [...set]; }));
@@ -828,8 +832,8 @@
         return `<tr class="group"><th colspan="${d.envs.length + 1}">Tech asset ${esc(first.asset_id)}${first.name ? ` · ${esc(first.name)}` : ""}</th></tr>`
           + row("Assetuuid", v => v.blocks[i] ? c(v.blocks[i].assetuuid) : c(""))
           + row("Eks Cluster Name", v => v.blocks[i] ? c(v.blocks[i].cluster) : c(""))
-          + row("Mastercard endpoint port", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.port)).join("<br>") : c(""))
-          + row("vpcEndpoints / s3GatewayEndpoint / dynamoDbGatewayEndpoint", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => ["vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"].map(f => x.flags[f] ? "TRUE" : "FALSE").join(" / ")).join("<br>") : c(""))
+          + row("Mastercard endpoint ports", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + ` <small class="muted">443${Object.entries(x.services || {}).map(([k, p]) => `, ${k}: ${p || "-"}`).join("")}</small>`).join("<br>") : c(""))
+          + row("vpcEndpoints / s3GatewayEndpoint / dynamoDbGatewayEndpoint", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + ` <small class="muted">${["vpcEndpoints", "s3GatewayEndpoint", "dynamoDbGatewayEndpoint"].map(f => x.flags[f] ? "TRUE" : "FALSE").join(" / ")}</small>`).join("<br>") : c(""))
           + row("Deployable assets (dauuid)", v => v.blocks[i] && v.blocks[i].daus.length ? v.blocks[i].daus.map(x => c(x.uuid) + (x.name ? ` <small class="muted">${esc(x.name)}</small>` : "")).join("<br>") : c(""));
       }).join("");
       const notes = [...new Set(d.envs.flatMap(e => d.values[e].notes))];
