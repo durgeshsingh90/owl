@@ -906,10 +906,11 @@
           const icell = v => v ? `<span class="mono copy" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</span>` : `<span class="muted">-</span>`;
           const irows = (title, items) => `<tr class="group"><th colspan="${ing.envs.length + 1}">${title}</th></tr>` + items.map(([label, f]) =>
             `<tr><th scope="row">${label}</th>${ing.envs.map(e => `<td>${icell(ing.values[e][f])}</td>`).join("")}</tr>`).join("");
+          const useRow = e => { const v = ing.values[e], o = v.central_options || []; return o.length ? `<select class="vpc-pin" data-service="UC-2 central" data-env="${e}" aria-label="Use centralized VPC for ${esc(ing.env_labels[e])}"><option value="">Auto</option>${o.map(x => `<option value="${esc(x.vpc_id)}"${x.vpc_id === v.central_pin ? " selected" : ""}>${esc(x.vpc_id)}${x.name ? ` · ${esc(x.name)}` : ""}</option>`).join("")}</select>` : `<span class="muted">-</span>`; };
           const inotes = [...new Set(ing.envs.flatMap(e => ing.values[e].notes))];
           ingressHtml = `<div class="svc-box" id="uc2-details" style="margin-top:10px"><h3>Details for ${esc(ing.project.code)}</h3>
             <div class="table-box"><table class="found shared-link"><thead><tr><th></th>${ing.envs.map(e => `<th>${esc(ing.env_labels[e])}${exportIcon(e).replace("/shared-links/export", "/ingress/export")}</th>`).join("")}</tr></thead><tbody>
-            ${irows("Source - Centralized VPC", [["AWS account no", "central_account"], ["VPC id (env)", "central_vpc"]])}
+            ${irows("Source - Centralized VPC", [["AWS account no", "central_account"], ["VPC id (env)", "central_vpc"]])}<tr><th scope="row">Use VPC</th>${ing.envs.map(e => `<td>${useRow(e)}</td>`).join("")}</tr>
             ${irows("Application VPC", [["AWS account no", "app_account"], ["VPC id (env)", "app_vpc"], ["DnsName - SEP URL", "dns"], ["NLB DNS name", "nlb"], ["VPC endpoint service ID", "service_id"], ["ServiceDestinationPort", "port"]])}</tbody></table></div>
             ${inotes.length ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${inotes.map(esc).join(" · ")}</p>` : ""}</div>`;
         }
