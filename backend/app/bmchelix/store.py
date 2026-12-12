@@ -193,6 +193,7 @@ COLUMNS = (
     ("deployable_assets", "flags", "TEXT NOT NULL DEFAULT ''"),  # vpcEndpoints, s3GatewayEndpoint, dynamoDbGatewayEndpoint (true/false)
     ("deployable_assets", "services", "TEXT NOT NULL DEFAULT ''"),  # extra Mastercard services the dauuid reaches, with their ports: {"AKMS": "9000"}
     ("projects", "dbx", "TEXT NOT NULL DEFAULT '{}'"),  # UC-7 per environment: {"dev": {"url": "...", "service": "..."}}
+    ("projects", "uaa", "TEXT NOT NULL DEFAULT '{}'"),  # UC-10 per environment: {"dev": {"ad_group": "...", "sep": "..."}}
     ("projects", "eks_scope", "TEXT NOT NULL DEFAULT '{}'"),  # which tech assets the EKS egress sheet covers
 )
 
@@ -256,6 +257,14 @@ def ensure():
             for code, steps in catalog.STEPS.items():
                 db.execute("UPDATE use_cases SET steps = ? WHERE code = ?",
                            (json.dumps([{"name": n, "team": t} for n, t in steps]), code))
+        have = {r["code"] for r in db.execute("SELECT code FROM use_cases")}
+        for i, (code, platform, name, desc, also, status, sets, onprem) in enumerate(catalog.USE_CASES):
+            if code not in have:  # a use case added after this database was made
+                steps = catalog.STEPS.get(code, [])
+                db.execute("INSERT INTO use_cases (code, platform, name, description, also_involves, status, rule_sets, reaches_onprem, position, steps) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?)", (code, platform, name, desc, also, status, json.dumps(sets), int(onprem),
+                                                            db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM use_cases").fetchone()[0],
+                                                            json.dumps([{"name": n, "team": t} for n, t in steps])))
         if not db.execute("SELECT 1 FROM rule_sets LIMIT 1").fetchone():
             for i, (set_id, name, kind, rules) in enumerate(catalog.RULE_SETS):
                 db.execute("INSERT INTO rule_sets VALUES (?,?,?,?)", (set_id, name, kind, i))

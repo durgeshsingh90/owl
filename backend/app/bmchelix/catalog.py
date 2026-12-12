@@ -49,6 +49,9 @@ USE_CASES = [
     ("UC-9", "aws", "AWS to Internet connectivity",
      "Outbound internet access from an AWS account through the approved egress path.",
      "Internet egress / proxy", "approved", ["tags"], False),
+    ("UC-10", "aws", "User authenticated access to an AWS API endpoint",
+     "An AD group reaching an AWS API endpoint (a .sep record) on 443/TCP, raised as a firewall review form.",
+     "On-prem firewall", "approved", [], True),
     ("AZ-1", "azure", "Egress: Azure subscription to Mastercard on-prem",
      "Traffic leaving an Azure subscription to services in Mastercard data centres.",
      "On-prem firewall, DNS", "proposed", ["tags"], True),
@@ -141,6 +144,8 @@ STEPS = {
              ("Post-change connectivity test", "Change owner")],
     "UC-8": [("Route 53 Resolver inbound endpoint", "Cloud engineering"), ("Conditional forwarders on on-prem DNS", "Network"),
              ("Resolution test from on-prem", "Change owner")],
+    "UC-10": [("AD group allowed to the AWS API endpoint on the firewall", "Network"), ("Destination .sep record resolves from the user network", "Network"),
+              ("Post-change access test with a member of the AD group", "Change owner")],
     "UC-9": [("Route via approved egress / proxy", "Network"), ("Security group egress to proxy", "Cloud engineering"),
              ("Proxy allow-list for destinations", "Security"), ("Post-change connectivity test", "Change owner")],
 }

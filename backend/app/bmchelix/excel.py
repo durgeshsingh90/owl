@@ -147,6 +147,11 @@ def generate(project, env, plan, use_case, settings, work_items):
 
         wb, expected = eksegress.build(project, env)
         used = ""
+    elif use_case and use_case.get("code") == "UC-10":  # user authenticated access: the firewall review form
+        from app.bmchelix import uaa
+
+        wb, expected = uaa.build(project, env)
+        used = ""
     elif use_case and use_case.get("code") == "UC-7":  # AWS account to Databricks SaaS
         from app.bmchelix import dbx
 
